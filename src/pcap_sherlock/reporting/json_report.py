@@ -7,7 +7,11 @@ from typing import Any
 
 from pcap_sherlock import __version__
 from pcap_sherlock.analyzer import TrafficStatistics
-from pcap_sherlock.detectors.port_scan import PortScanFinding
+from pcap_sherlock.detectors.port_scan import (
+    HorizontalPortScanFinding,
+    PortScanFinding,
+)
+from pcap_sherlock.detectors.udp_scan import UDPPortScanFinding
 
 
 class ReportWriteError(Exception):
@@ -17,6 +21,10 @@ class ReportWriteError(Exception):
 def build_json_report(
     stats: TrafficStatistics,
     port_scan_findings: tuple[PortScanFinding, ...] = (),
+    horizontal_port_scan_findings: tuple[
+        HorizontalPortScanFinding, ...
+    ] = (),
+    udp_port_scan_findings: tuple[UDPPortScanFinding, ...] = (),
 ) -> dict[str, Any]:
     """Build a structured JSON report."""
 
@@ -27,6 +35,22 @@ def build_json_report(
         }
         for finding in port_scan_findings
     ]
+
+    findings.extend(
+        {
+            "type": "tcp_syn_horizontal_port_scan",
+            **asdict(finding),
+        }
+        for finding in horizontal_port_scan_findings
+    )
+
+    findings.extend(
+        {
+            "type": "udp_port_scan",
+            **asdict(finding),
+        }
+        for finding in udp_port_scan_findings
+    )
 
     return {
         "tool": {
@@ -60,6 +84,10 @@ def write_json_report(
     stats: TrafficStatistics,
     output_path: str | Path,
     port_scan_findings: tuple[PortScanFinding, ...] = (),
+    horizontal_port_scan_findings: tuple[
+        HorizontalPortScanFinding, ...
+    ] = (),
+    udp_port_scan_findings: tuple[UDPPortScanFinding, ...] = (),
 ) -> Path:
     """Write the analysis results to a JSON file."""
 
@@ -68,7 +96,12 @@ def write_json_report(
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
 
-        report = build_json_report(stats, port_scan_findings)
+        report = build_json_report(
+            stats,
+            port_scan_findings,
+            horizontal_port_scan_findings,
+            udp_port_scan_findings,
+        )
 
         path.write_text(
             json.dumps(report, indent=4),

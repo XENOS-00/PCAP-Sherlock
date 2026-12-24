@@ -1,0 +1,652 @@
+"""Tests for UDP scan detection."""
+
+import socket
+import struct
+import pytest
+
+from pcap_sherlock.capture import load_capture
+
+
+def build_udp_packet(src_ip, dst_ip, src_port, dst_port, packet_id):
+    """Build an Ethernet/IPv4/UDP packet."""
+
+    udp_length = 8
+
+    udp = struct.pack(
+        "!HHHH",
+        src_port,
+        dst_port,
+        udp_length,
+        0,
+    )
+
+    ip_length = 20 + len(udp)
+
+    ip = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45,
+        0,
+        ip_length,
+        packet_id,
+        0x4000,
+        64,
+        17,
+        0,
+        socket.inet_aton(src_ip),
+        socket.inet_aton(dst_ip),
+    )
+
+    ethernet = bytes.fromhex("00112233445566778899aabb0800")
+
+    return ethernet + ip + udp
+
+
+def create_udp_capture(tmp_path, packet_specs):
+    """Create a PCAP file from timestamped UDP packet specifications."""
+
+    global_header = struct.pack(
+        "<IHHIIII",
+        0xA1B2C3D4,
+        2,
+        4,
+        0,
+        0,
+        65535,
+        1,
+    )
+
+    records = []
+
+    for index, spec in enumerate(packet_specs, start=1):
+        src_ip, dst_ip, src_port, dst_port, timestamp_us = spec
+
+        packet = build_udp_packet(
+            src_ip,
+            dst_ip,
+            src_port,
+            dst_port,
+            index,
+        )
+
+        seconds, microseconds = divmod(timestamp_us, 1_000_000)
+
+        packet_header = struct.pack(
+            "<IIII",
+            1700000000 + seconds,
+            microseconds,
+            len(packet),
+            len(packet),
+        )
+
+        records.append(packet_header + packet)
+
+    path = tmp_path / "udp-scan-test.pcap"
+    path.write_bytes(global_header + b"".join(records))
+
+    return path
+
+def build_ipv6_udp_packet(src_ip, dst_ip, src_port, dst_port):
+    """Build an Ethernet/IPv6/UDP packet."""
+
+    udp_length = 8
+
+    udp = struct.pack(
+        "!HHHH",
+        src_port,
+        dst_port,
+        udp_length,
+        0,
+    )
+
+    ipv6 = struct.pack(
+        "!IHBB16s16s",
+        6 << 28,
+        len(udp),
+        17,
+        64,
+        socket.inet_pton(socket.AF_INET6, src_ip),
+        socket.inet_pton(socket.AF_INET6, dst_ip),
+    )
+
+    ethernet = bytes.fromhex("00112233445566778899aabb86dd")
+
+    return ethernet + ipv6 + udp
+
+
+def create_ipv6_udp_capture(tmp_path, packet_specs):
+    """Create a PCAP file containing timestamped IPv6 UDP packets."""
+
+    global_header = struct.pack(
+        "<IHHIIII",
+        0xA1B2C3D4,
+        2,
+        4,
+        0,
+        0,
+        65535,
+        1,
+    )
+
+    records = []
+
+    for src_ip, dst_ip, src_port, dst_port, timestamp_us in packet_specs:
+        packet = build_ipv6_udp_packet(
+            src_ip,
+            dst_ip,
+            src_port,
+            dst_port,
+        )
+
+        seconds, microseconds = divmod(timestamp_us, 1_000_000)
+
+        packet_header = struct.pack(
+            "<IIII",
+            1700000000 + seconds,
+            microseconds,
+            len(packet),
+            len(packet),
+        )
+
+        records.append(packet_header + packet)
+
+    path = tmp_path / "ipv6-udp-scan-test.pcap"
+    path.write_bytes(global_header + b"".join(records))
+
+    return path
+
+def udp_probe(port, timestamp_us):
+    """Create a UDP packet targeting a destination port."""
+
+    return (
+        "192.0.2.10",
+        "192.0.2.50",
+        53000,
+        port,
+        timestamp_us,
+    )
+
+
+def test_load_capture_reads_udp_packets(tmp_path):
+    packets = [udp_probe(53, 100_000)]
+
+    capture_path = create_udp_capture(tmp_path, packets)
+    capture = load_capture(capture_path)
+
+    assert capture.packet_count == 1
+
+    frame = capture.extraction.frame[0]
+
+    assert "UDP" in frame.protochain.aliases
+    assert str(frame["IP"].info.src) == "192.0.2.10"
+    assert str(frame["IP"].info.dst) == "192.0.2.50"
+    assert int(frame["UDP"].info.srcport.port) == 53000
+    assert int(frame["UDP"].info.dstport.port) == 53
+
+def test_iter_udp_probes_extracts_packet_details(tmp_path):
+    from pcap_sherlock.detectors.common import iter_udp_probes
+
+    packets = [udp_probe(53, 100_000)]
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, packets)
+    )
+
+    probes = list(iter_udp_probes(capture))
+
+    assert len(probes) == 1
+
+    probe = probes[0]
+
+    assert probe.source_ip == "192.0.2.10"
+    assert probe.destination_ip == "192.0.2.50"
+    assert probe.destination_port == 53
+    assert probe.packet_time
+
+def test_detects_udp_port_scan(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packets = [
+        udp_probe(20 + index, index * 100_000)
+        for index in range(10)
+    ]
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, packets)
+    )
+
+    findings = detect_udp_port_scans(capture)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.source_ip == "192.0.2.10"
+    assert finding.destination_ip == "192.0.2.50"
+    assert finding.destination_ports == tuple(range(20, 30))
+    assert finding.udp_packet_count == 10
+    assert finding.duration_seconds == pytest.approx(0.9)
+
+def test_udp_scan_ignores_duplicate_ports(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packets = [
+        udp_probe(20 + index, index * 100_000)
+        for index in range(8)
+    ]
+
+    packets.extend([
+        udp_probe(20, 900_000),
+        udp_probe(21, 1_000_000),
+    ])
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, packets)
+    )
+
+    assert detect_udp_port_scans(capture) == ()
+
+
+def test_udp_scan_does_not_detect_below_threshold(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packets = [
+        udp_probe(20 + index, index * 100_000)
+        for index in range(9)
+    ]
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, packets)
+    )
+
+    assert detect_udp_port_scans(capture) == ()
+
+
+def test_udp_scan_respects_detection_time_window(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packets = [
+        udp_probe(20 + index, index * 2_000_000)
+        for index in range(10)
+    ]
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, packets)
+    )
+
+    findings = detect_udp_port_scans(
+        capture,
+        min_unique_ports=10,
+        window_seconds=5,
+    )
+
+    assert findings == ()
+
+@pytest.mark.parametrize(
+    "threshold",
+    [0, 1, -1, 2.5, True],
+)
+def test_udp_scan_rejects_invalid_threshold(tmp_path, threshold):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, [udp_probe(53, 100_000)])
+    )
+
+    with pytest.raises(ValueError):
+        detect_udp_port_scans(
+            capture,
+            min_unique_ports=threshold,
+        )
+
+
+@pytest.mark.parametrize(
+    "window",
+    [0, -1, float("inf"), float("nan"), "invalid"],
+)
+def test_udp_scan_rejects_invalid_time_window(tmp_path, window):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, [udp_probe(53, 100_000)])
+    )
+
+    with pytest.raises(ValueError):
+        detect_udp_port_scans(
+            capture,
+            window_seconds=window,
+        )
+
+def test_udp_scan_does_not_combine_different_destinations(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packets = [
+        (
+            "192.0.2.10",
+            "192.0.2.50",
+            53000,
+            20 + index,
+            index * 100_000,
+        )
+        for index in range(5)
+    ]
+
+    packets += [
+        (
+            "192.0.2.10",
+            "192.0.2.51",
+            53000,
+            25 + index,
+            (5 + index) * 100_000,
+        )
+        for index in range(5)
+    ]
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, packets)
+    )
+
+    assert detect_udp_port_scans(capture) == ()
+
+def test_cli_detects_udp_scan_and_writes_json(
+    monkeypatch, capsys, tmp_path
+):
+    import json
+    import sys
+
+    from pcap_sherlock.cli import main
+
+    packets = [
+        udp_probe(20 + index, index * 100_000)
+        for index in range(10)
+    ]
+
+    capture_path = create_udp_capture(tmp_path, packets)
+    report_path = tmp_path / "udp-scan-report.json"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "pcap-sherlock",
+            str(capture_path),
+            "-o",
+            str(report_path),
+        ],
+    )
+
+    main()
+
+    output = capsys.readouterr().out
+
+    assert "Potential UDP port scan" in output
+    assert "Unique ports:    10" in output
+    assert "UDP packets:     10" in output
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+
+    assert report["findings"]["count"] == 1
+
+    finding = report["findings"]["items"][0]
+
+    assert finding["type"] == "udp_port_scan"
+    assert finding["source_ip"] == "192.0.2.10"
+    assert finding["destination_ip"] == "192.0.2.50"
+    assert len(finding["destination_ports"]) == 10
+
+def create_udp_pcapng(tmp_path, packet_specs):
+    """Create a PCAPNG file containing timestamped UDP packets."""
+
+    section_header = struct.pack(
+        "<IIIHHqI",
+        0x0A0D0D0A,
+        28,
+        0x1A2B3C4D,
+        1,
+        0,
+        -1,
+        28,
+    )
+
+    interface_description = struct.pack(
+        "<IIHHII",
+        1,
+        20,
+        1,
+        0,
+        65535,
+        20,
+    )
+
+    packet_blocks = []
+
+    for index, spec in enumerate(packet_specs, start=1):
+        src_ip, dst_ip, src_port, dst_port, timestamp_us = spec
+
+        packet = build_udp_packet(
+            src_ip,
+            dst_ip,
+            src_port,
+            dst_port,
+            index,
+        )
+
+        seconds, microseconds = divmod(timestamp_us, 1_000_000)
+
+        timestamp_ticks = (
+            (1700000000 + seconds) * 1_000_000
+            + microseconds
+        )
+
+        timestamp_high, timestamp_low = divmod(
+            timestamp_ticks,
+            2**32,
+        )
+
+        padding = b"\x00" * (-len(packet) % 4)
+        padded_packet = packet + padding
+
+        block_length = 32 + len(padded_packet)
+
+        packet_block = struct.pack(
+            "<IIIIIII",
+            6,
+            block_length,
+            0,
+            timestamp_high,
+            timestamp_low,
+            len(packet),
+            len(packet),
+        )
+
+        packet_block += padded_packet
+        packet_block += struct.pack("<I", block_length)
+
+        packet_blocks.append(packet_block)
+
+    path = tmp_path / "udp-scan-test.pcapng"
+
+    path.write_bytes(
+        section_header
+        + interface_description
+        + b"".join(packet_blocks)
+    )
+
+    return path
+
+def test_detects_udp_port_scan_in_pcapng(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packets = [
+        udp_probe(20 + index, index * 100_000)
+        for index in range(10)
+    ]
+
+    capture_path = create_udp_pcapng(tmp_path, packets)
+    capture = load_capture(capture_path)
+
+    assert capture.packet_count == 10
+
+    findings = detect_udp_port_scans(capture)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.source_ip == "192.0.2.10"
+    assert finding.destination_ip == "192.0.2.50"
+    assert finding.destination_ports == tuple(range(20, 30))
+    assert finding.udp_packet_count == 10
+    assert finding.duration_seconds == 0.9
+
+def test_cli_detects_udp_scan_in_pcapng(
+    monkeypatch, capsys, tmp_path
+):
+    import json
+    import sys
+
+    from pcap_sherlock.cli import main
+
+    packets = [
+        udp_probe(20 + index, index * 100_000)
+        for index in range(10)
+    ]
+
+    capture_path = create_udp_pcapng(tmp_path, packets)
+    report_path = tmp_path / "udp-pcapng-report.json"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "pcap-sherlock",
+            str(capture_path),
+            "-o",
+            str(report_path),
+        ],
+    )
+
+    main()
+
+    output = capsys.readouterr().out
+
+    assert "Potential UDP port scan" in output
+
+    report = json.loads(
+        report_path.read_text(encoding="utf-8")
+    )
+
+    assert report["capture"]["packet_count"] == 10
+    assert report["findings"]["count"] == 1
+
+    finding = report["findings"]["items"][0]
+
+    assert finding["type"] == "udp_port_scan"
+    assert len(finding["destination_ports"]) == 10
+
+def test_udp_scan_includes_exact_window_boundary(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packets = [
+        udp_probe(20 + index, index * 1_000_000)
+        for index in range(10)
+    ]
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, packets)
+    )
+
+    findings = detect_udp_port_scans(
+        capture,
+        min_unique_ports=10,
+        window_seconds=9,
+    )
+
+    assert len(findings) == 1
+    assert findings[0].duration_seconds == pytest.approx(9.0)
+
+def test_udp_scan_does_not_combine_different_sources(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packets = [
+        (
+            "192.0.2.10",
+            "192.0.2.50",
+            53000,
+            20 + index,
+            index * 100_000,
+        )
+        for index in range(5)
+    ]
+
+    packets += [
+        (
+            "192.0.2.11",
+            "192.0.2.50",
+            53001,
+            25 + index,
+            (5 + index) * 100_000,
+        )
+        for index in range(5)
+    ]
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, packets)
+    )
+
+    assert detect_udp_port_scans(capture) == ()
+
+def test_detects_ipv6_udp_port_scan(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packets = [
+        (
+            "2001:db8::10",
+            "2001:db8::50",
+            53000,
+            20 + index,
+            index * 100_000,
+        )
+        for index in range(10)
+    ]
+
+    capture = load_capture(
+        create_ipv6_udp_capture(tmp_path, packets)
+    )
+
+    findings = detect_udp_port_scans(capture)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.source_ip == "2001:db8::10"
+    assert finding.destination_ip == "2001:db8::50"
+    assert finding.destination_ports == tuple(range(20, 30))
+    assert finding.udp_packet_count == 10
+
+def test_udp_scan_uses_shortest_window_for_same_unique_ports(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packets = [
+        udp_probe(53, 0),
+        udp_probe(53, 9_000_000),
+    ]
+
+    packets.extend(
+        udp_probe(54 + index, 9_100_000 + index * 100_000)
+        for index in range(9)
+    )
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, packets)
+    )
+
+    findings = detect_udp_port_scans(capture)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.destination_ports == tuple(range(53, 63))
+    assert finding.udp_packet_count == 10
+    assert finding.duration_seconds == pytest.approx(0.9)

@@ -10,7 +10,7 @@ It provides a command-line interface for analyzing captured network traffic, det
 
 ### Network Traffic Analysis
 
-- Read and parse PCAP files.
+- Read and parse PCAP and PCAPNG files.
 - Calculate total packet counts.
 - Identify decoded protocol layers.
 - Analyze source and destination IP addresses.
@@ -20,24 +20,51 @@ It provides a command-line interface for analyzing captured network traffic, det
 
 ### Security Detection
 
-**TCP SYN Port-Scan Detection**
+**1. Vertical TCP SYN Port-Scan Detection**
 
-Identify potential vertical TCP SYN port scans based on:
+Identifies potential TCP SYN scans based on:
 
 - Source IP address.
 - Destination IP address.
 - Number of unique destination ports.
-- Initial TCP SYN packets (SYN set, ACK unset).
+- Initial TCP SYN packets (SYN set; ACK, FIN, and RST unset).
 - Detection time window.
 
-Default detection configuration:
+**2. Horizontal TCP SYN Port-Scan Detection**
 
-| Parameter | Default |
-|---|---:|
-| Minimum unique destination ports | 10 |
-| Detection time window | 10 seconds |
+Identifies a source probing the same TCP destination port across multiple destination hosts within a time window.
 
-Detection results include the source IP, destination IP, destination ports, packet count, first-seen timestamp, last-seen timestamp, and scan duration.
+Detection considers:
+
+- Source IP address.
+- Destination TCP port.
+- Number of unique destination hosts.
+- TCP packets with SYN set and ACK unset.
+- Detection time window.
+
+**3. Vertical UDP Port-Scan Detection**
+
+Identifies a source sending UDP datagrams to multiple unique destination ports on the same destination host within a time window.
+
+Detection considers:
+
+- Source IP address.
+- Destination IP address.
+- Number of unique destination ports.
+- UDP datagrams.
+- Detection time window.
+
+**Default detection configuration**
+
+| Detector | Minimum unique items | Detection window |
+|---|---:|---:|
+| Vertical TCP scan | 10 destination ports | 10 seconds |
+| Horizontal TCP scan | 10 destination hosts | 10 seconds |
+| Vertical UDP scan | 10 destination ports | 10 seconds |
+
+Detection results include relevant source and destination addresses, ports or hosts, packet counts, timestamps, and scan duration.
+
+All findings represent potentially suspicious behavior, not confirmed malicious activity.
 
 ### Reporting
 
@@ -116,6 +143,12 @@ pcap-sherlock --help
 pcap-sherlock samples/smoke-test.pcap
 ```
 
+### Analyze a PCAPNG File
+
+```bash
+pcap-sherlock samples/smoke-test.pcapng
+```
+
 The tool displays:
 
 - Total packet count.
@@ -139,16 +172,18 @@ Using the long option:
 pcap-sherlock samples/smoke-test.pcap --json-report reports/analysis.json
 ```
 
-Both options generate a JSON report containing the traffic statistics and security findings.
+Both options generate a JSON report containing traffic statistics and security findings.
 
-## Example: TCP SYN Port-Scan Detection
+## Detection Examples
 
-PCAP-Sherlock includes a synthetic packet capture demonstrating TCP SYN port-scan detection.
+The included packet captures are synthetic examples intended for testing and demonstration.
+
+### 1. Vertical TCP SYN Port Scan
 
 Analyze the sample:
 
 ```bash
-pcap-sherlock samples/port-scan-test.pcap -o reports/port-scan-report.json
+pcap-sherlock samples/port-scan-test.pcap
 ```
 
 Example detection output:
@@ -167,22 +202,54 @@ Finding #1: Potential TCP SYN port scan
   Destination ports: 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
 ```
 
-The included capture is synthetic and is intended for testing and demonstration.
+### 2. Horizontal TCP SYN Port Scan
+
+Analyze the sample:
+
+```bash
+pcap-sherlock samples/horizontal-scan-test.pcap
+```
+
+The synthetic capture demonstrates one source probing TCP port 22 across ten different destination hosts.
+
+### 3. Vertical UDP Port Scan
+
+The UDP detector identifies a source probing multiple UDP destination ports on one destination host.
+
+General usage:
+
+```bash
+pcap-sherlock path/to/udp-capture.pcap
+```
+
+The detector reports:
+
+- Source IP address.
+- Destination IP address.
+- Number of unique destination ports.
+- Number of UDP packets.
+- First-seen and last-seen timestamps.
+- Detection duration.
+
+UDP scan detection is heuristic. UDP traffic alone does not establish whether a destination port is open, closed, or filtered.
 
 ## JSON Reporting
 
 Generated reports contain the following information:
 
 **Tool information**
+
 - Tool name.
 - Tool version.
 - Report schema version.
 
 **Capture information**
+
 - Capture filename.
 - Total packet count.
 
 **Traffic statistics**
+
 - Protocol counts.
 - Source IP addresses.
 - Destination IP addresses.
@@ -191,10 +258,20 @@ Generated reports contain the following information:
 - Network conversations.
 
 **Security findings**
-- Finding type.
+
+Supported finding types:
+
+| Finding type | Description |
+|---|---|
+| `tcp_syn_port_scan` | Vertical TCP SYN port scan |
+| `tcp_syn_horizontal_port_scan` | Horizontal TCP SYN port scan |
+| `udp_port_scan` | Vertical UDP port scan |
+
+Finding evidence includes:
+
 - Source and destination IP addresses.
-- Unique destination ports.
-- SYN packet count.
+- Unique destination ports or destination hosts, where applicable.
+- TCP SYN packet count or UDP packet count.
 - First-seen and last-seen timestamps.
 - Detection duration.
 
@@ -214,16 +291,19 @@ Run the complete automated test suite:
 pytest -v
 ```
 
-The current development test suite contains 35 passing tests covering:
+The automated test suite covers:
 
-- Capture file reading.
-- Traffic statistics.
+- PCAP and PCAPNG capture reading.
+- Traffic statistics and protocol analysis.
 - IP address and port analysis.
 - Network conversation grouping.
+- Vertical TCP SYN port-scan detection.
+- Horizontal TCP SYN port-scan detection.
+- Vertical UDP port-scan detection.
+- Detection thresholds and time windows.
 - CLI behavior.
 - JSON report generation.
-- TCP SYN port-scan detection.
-- Detection thresholds and time windows.
+- Capture-format compatibility.
 - Error handling.
 
 ## Project Structure
@@ -240,7 +320,9 @@ PCAP-Sherlock/
 │       │
 │       ├── detectors/
 │       │   ├── __init__.py
-│       │   └── port_scan.py
+│       │   ├── common.py
+│       │   ├── port_scan.py
+│       │   └── udp_scan.py
 │       │
 │       └── reporting/
 │           ├── __init__.py
@@ -248,13 +330,19 @@ PCAP-Sherlock/
 │
 ├── tests/
 │   ├── test_analysis.py
+│   ├── test_capture_formats.py
 │   ├── test_cli.py
 │   ├── test_port_scan.py
-│   └── test_reporting.py
+│   ├── test_reporting.py
+│   └── test_udp_scan.py
 │
 ├── samples/
 │   ├── smoke-test.pcap
-│   └── port-scan-test.pcap
+│   ├── smoke-test.pcapng
+│   ├── port-scan-test.pcap
+│   ├── port-scan-test.pcapng
+│   ├── horizontal-scan-test.pcap
+│   └── horizontal-scan-test.pcapng
 │
 ├── pyproject.toml
 ├── README.md
@@ -268,26 +356,32 @@ PCAP-Sherlock is under active development.
 
 Current limitations include:
 
-- PCAP file reading has been tested; PCAPNG compatibility still requires dedicated validation.
-- Port-scan detection currently focuses on vertical TCP SYN scans.
-- No horizontal port-scan detection yet.
+- PCAP and PCAPNG parsing and detection have been validated using synthetic captures. Broader testing against diverse real-world captures remains necessary.
+- TCP scan detection currently covers vertical and horizontal initial SYN patterns only.
+- UDP scan detection currently covers vertical scans only.
+- UDP detection counts distinct destination ports but does not correlate ICMP destination-unreachable responses.
+- Scan detection does not establish whether a destination port is open, closed, or filtered.
+- IPv6 scan detection has dedicated synthetic tests, but broader validation against diverse real-world captures remains necessary.
 - No TCP stream reconstruction.
 - DNS anomaly detection is not yet implemented.
 - Beaconing detection is not yet implemented.
 - No graphical interface.
-- Detection results require human interpretation.
+- Detection results require human interpretation and may produce false positives.
 
 ## Development Roadmap
 
 Planned improvements include:
 
-- PCAPNG compatibility testing.
+- Broader testing with diverse real-world PCAP and PCAPNG captures.
+- Horizontal UDP scan detection.
+- ICMP response correlation for UDP scanning evidence.
+- More comprehensive IPv6 testing.
 - DNS anomaly detection.
 - Repeated-connection and beaconing detection.
-- Horizontal port-scan detection.
 - Improved security findings and severity classification.
+- Configurable detection thresholds.
 - Enhanced JSON reporting.
-- More comprehensive testing with real-world packet captures.
+- Performance and memory-use improvements for larger captures.
 
 ## Disclaimer
 

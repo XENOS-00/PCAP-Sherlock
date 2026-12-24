@@ -3,9 +3,13 @@
 import argparse
 
 from pcap_sherlock import __version__
-from pcap_sherlock.capture import CaptureReadError, load_capture
 from pcap_sherlock.analyzer import analyze_capture
-from pcap_sherlock.detectors.port_scan import detect_tcp_port_scans
+from pcap_sherlock.capture import CaptureReadError, load_capture
+from pcap_sherlock.detectors.port_scan import (
+    detect_tcp_horizontal_port_scans,
+    detect_tcp_port_scans,
+)
+from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
 from pcap_sherlock.reporting.json_report import (
     ReportWriteError,
     write_json_report,
@@ -46,7 +50,10 @@ def main() -> None:
     try:
         capture = load_capture(args.capture)
         stats = analyze_capture(capture)
-        port_scan_findings = detect_tcp_port_scans(capture)
+
+        vertical_findings = detect_tcp_port_scans(capture)
+        horizontal_findings = detect_tcp_horizontal_port_scans(capture)
+        udp_findings = detect_udp_port_scans(capture)
 
         report_path = None
 
@@ -54,7 +61,9 @@ def main() -> None:
             report_path = write_json_report(
                 stats,
                 args.json_report,
-                port_scan_findings=port_scan_findings,
+                port_scan_findings=vertical_findings,
+                horizontal_port_scan_findings=horizontal_findings,
+                udp_port_scan_findings=udp_findings,
             )
 
     except (
@@ -101,23 +110,60 @@ def main() -> None:
 
     print("\n--- SECURITY FINDINGS ---")
 
-    if not port_scan_findings:
-        print("No suspicious TCP SYN port-scan patterns detected.")
-    else:
-        for index, finding in enumerate(port_scan_findings, start=1):
-            print(f"\nFinding #{index}: Potential TCP SYN port scan")
-            print(f"  Source IP:       {finding.source_ip}")
-            print(f"  Destination IP:  {finding.destination_ip}")
-            print(f"  Unique ports:    {len(finding.destination_ports)}")
-            print(f"  SYN packets:     {finding.syn_packet_count}")
-            print(f"  Duration:        {finding.duration_seconds:.3f} seconds")
-            print(f"  First seen:      {finding.first_seen}")
-            print(f"  Last seen:       {finding.last_seen}")
-            print(
-                "  Destination ports: "
-                + ", ".join(map(str, finding.destination_ports))
-            )
+    if not vertical_findings and not horizontal_findings and not udp_findings:
+        print("No suspicious TCP or UDP scanning patterns detected.")
 
+    finding_number = 1
+
+    for finding in vertical_findings:
+        print(f"\nFinding #{finding_number}: Potential TCP SYN port scan")
+        print(f"  Source IP:       {finding.source_ip}")
+        print(f"  Destination IP:  {finding.destination_ip}")
+        print(f"  Unique ports:    {len(finding.destination_ports)}")
+        print(f"  SYN packets:     {finding.syn_packet_count}")
+        print(f"  Duration:        {finding.duration_seconds:.3f} seconds")
+        print(f"  First seen:      {finding.first_seen}")
+        print(f"  Last seen:       {finding.last_seen}")
+        print(
+            "  Destination ports: "
+            + ", ".join(map(str, finding.destination_ports))
+        )
+        finding_number += 1
+
+    for finding in horizontal_findings:
+        print(
+            f"\nFinding #{finding_number}: "
+            "Potential horizontal TCP SYN port scan"
+        )
+        print(f"  Source IP:       {finding.source_ip}")
+        print(f"  Destination port: {finding.destination_port}")
+        print(f"  Unique hosts:    {len(finding.destination_ips)}")
+        print(f"  SYN packets:     {finding.syn_packet_count}")
+        print(f"  Duration:        {finding.duration_seconds:.3f} seconds")
+        print(f"  First seen:      {finding.first_seen}")
+        print(f"  Last seen:       {finding.last_seen}")
+        print(
+            "  Destination IPs: "
+            + ", ".join(finding.destination_ips)
+        )
+        finding_number += 1
+
+    for finding in udp_findings:
+        print(f"\nFinding #{finding_number}: Potential UDP port scan")
+        print(f"  Source IP:       {finding.source_ip}")
+        print(f"  Destination IP:  {finding.destination_ip}")
+        print(f"  Unique ports:    {len(finding.destination_ports)}")
+        print(f"  UDP packets:     {finding.udp_packet_count}")
+        print(f"  Duration:        {finding.duration_seconds:.3f} seconds")
+        print(f"  First seen:      {finding.first_seen}")
+        print(f"  Last seen:       {finding.last_seen}")
+        print(
+            "  Destination ports: "
+            + ", ".join(map(str, finding.destination_ports))
+        )
+        finding_number += 1
+
+    if vertical_findings or horizontal_findings or udp_findings:
         print(
             "\nNote: These findings indicate potentially suspicious "
             "scanning behavior, not confirmed malicious activity."

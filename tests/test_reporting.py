@@ -140,3 +140,71 @@ def test_json_report_includes_port_scan_findings(sample_stats, tmp_path):
     assert item["destination_ip"] == "192.0.2.50"
     assert item["destination_ports"] == list(range(20, 30))
     assert item["syn_packet_count"] == 10
+
+
+def test_json_report_includes_horizontal_port_scan_findings(sample_stats):
+    from pcap_sherlock.detectors.port_scan import (
+        HorizontalPortScanFinding,
+    )
+
+    finding = HorizontalPortScanFinding(
+        source_ip="192.0.2.10",
+        destination_port=22,
+        destination_ips=tuple(
+            f"192.0.2.{20 + index}"
+            for index in range(10)
+        ),
+        syn_packet_count=10,
+        first_seen="2023-11-14T22:13:20+00:00",
+        last_seen="2023-11-14T22:13:20.9+00:00",
+        duration_seconds=0.9,
+    )
+
+    report = build_json_report(
+        sample_stats,
+        horizontal_port_scan_findings=(finding,),
+    )
+
+    assert report["findings"]["count"] == 1
+
+    item = report["findings"]["items"][0]
+
+    assert item["type"] == "tcp_syn_horizontal_port_scan"
+    assert item["source_ip"] == "192.0.2.10"
+    assert item["destination_port"] == 22
+    assert len(item["destination_ips"]) == 10
+    assert item["syn_packet_count"] == 10
+
+def test_json_report_includes_udp_port_scan_findings(sample_stats, tmp_path):
+    from pcap_sherlock.detectors.udp_scan import UDPPortScanFinding
+
+    finding = UDPPortScanFinding(
+        source_ip="192.0.2.10",
+        destination_ip="192.0.2.50",
+        destination_ports=tuple(range(20, 30)),
+        udp_packet_count=10,
+        first_seen="2023-11-14T22:13:20+00:00",
+        last_seen="2023-11-14T22:13:20.9+00:00",
+        duration_seconds=0.9,
+    )
+
+    output = tmp_path / "udp-scan-report.json"
+
+    write_json_report(
+        sample_stats,
+        output,
+        udp_port_scan_findings=(finding,),
+    )
+
+    report = json.loads(output.read_text(encoding="utf-8"))
+
+    assert report["findings"]["count"] == 1
+
+    item = report["findings"]["items"][0]
+
+    assert item["type"] == "udp_port_scan"
+    assert item["source_ip"] == "192.0.2.10"
+    assert item["destination_ip"] == "192.0.2.50"
+    assert item["destination_ports"] == list(range(20, 30))
+    assert item["udp_packet_count"] == 10
+    assert item["duration_seconds"] == 0.9

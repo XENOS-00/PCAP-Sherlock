@@ -1,0 +1,83 @@
+"""Generate JSON reports from network traffic analysis."""
+
+import json
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from pcap_sherlock import __version__
+from pcap_sherlock.analyzer import TrafficStatistics
+from pcap_sherlock.detectors.port_scan import PortScanFinding
+
+
+class ReportWriteError(Exception):
+    """Raised when a JSON report cannot be written."""
+
+
+def build_json_report(
+    stats: TrafficStatistics,
+    port_scan_findings: tuple[PortScanFinding, ...] = (),
+) -> dict[str, Any]:
+    """Build a structured JSON report."""
+
+    findings = [
+        {
+            "type": "tcp_syn_port_scan",
+            **asdict(finding),
+        }
+        for finding in port_scan_findings
+    ]
+
+    return {
+        "tool": {
+            "name": "PCAP-Sherlock",
+            "version": __version__,
+        },
+        "report_schema_version": "1.0",
+        "capture": {
+            "filename": Path(stats.capture_path).name,
+            "packet_count": stats.packet_count,
+        },
+        "statistics": {
+            "protocol_counts": stats.protocol_counts,
+            "source_ips": stats.source_ips,
+            "destination_ips": stats.destination_ips,
+            "source_ports": stats.source_ports,
+            "destination_ports": stats.destination_ports,
+            "conversations": [
+                asdict(conversation)
+                for conversation in stats.conversations
+            ],
+        },
+        "findings": {
+            "count": len(findings),
+            "items": findings,
+        },
+    }
+
+
+def write_json_report(
+    stats: TrafficStatistics,
+    output_path: str | Path,
+    port_scan_findings: tuple[PortScanFinding, ...] = (),
+) -> Path:
+    """Write the analysis results to a JSON file."""
+
+    path = Path(output_path).expanduser()
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        report = build_json_report(stats, port_scan_findings)
+
+        path.write_text(
+            json.dumps(report, indent=4),
+            encoding="utf-8",
+        )
+
+    except (OSError, TypeError, ValueError) as exc:
+        raise ReportWriteError(
+            f"Unable to write JSON report '{path}': {exc}"
+        ) from exc
+
+    return path.resolve()

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pcap-sherlock"
+version = "0.1.0"
+description = "A Python-based network traffic analysis tool for detecting suspicious activity in PCAP files."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pypcapkit==1.12.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8,<10",
+]
+
+[project.scripts]
+pcap-sherlock = "pcap_sherlock.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["pcap_sherlock*"]

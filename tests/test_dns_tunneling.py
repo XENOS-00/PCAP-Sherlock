@@ -233,7 +233,7 @@ def test_groups_findings_by_client_and_domain_suffix(tmp_path):
         for item in findings
     } == {
         ("192.0.2.10", "example.com"),
-        ("192.0.2.11", "example.net"),
+        ("192.0.2.11", "other.example.net"),
     }
 
 
@@ -279,6 +279,7 @@ def test_cli_prints_and_serializes_dns_finding(
         {"window_seconds": float("inf")},
         {"minimum_label_length": 0},
         {"minimum_entropy": 9},
+        {"minimum_entropy": True},
     ],
 )
 def test_rejects_invalid_detection_parameters(tmp_path, kwargs):

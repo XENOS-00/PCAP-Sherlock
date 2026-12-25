@@ -4,8 +4,6 @@ from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from math import log2
-from typing import Iterable
-
 from pcap_sherlock.capture import CaptureData, DNSQuery
 
 
@@ -128,6 +126,9 @@ def detect_dns_tunneling(
     ):
         raise ValueError("minimum_label_length must be a positive integer")
 
+    if isinstance(minimum_entropy, bool):
+        raise ValueError("minimum_entropy must be between 0 and 8")
+
     try:
         entropy_threshold = float(minimum_entropy)
     except (TypeError, ValueError):
@@ -160,7 +161,7 @@ def detect_dns_tunneling(
 
         active_labels: Counter[str] = Counter()
         left = 0
-        best: tuple[int, Decimal, int] | None = None
+        best: tuple[int, Decimal, int, int] | None = None
 
         for right, candidate in enumerate(candidates):
             timestamp = candidate.query.timestamp
@@ -185,13 +186,12 @@ def detect_dns_tunneling(
                 or unique_count > best[0]
                 or (unique_count == best[0] and duration < best[1])
             ):
-                best = (unique_count, duration, left)
-                best_right = right
+                best = (unique_count, duration, left, right)
 
         if best is None:
             continue
 
-        unique_count, duration, best_left = best
+        unique_count, duration, best_left, best_right = best
         selected = candidates[best_left:best_right + 1]
 
         # Keep one representative per label for the aggregate measurements.

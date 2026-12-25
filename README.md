@@ -79,7 +79,9 @@ The initial heuristic requires:
 - A 60-second detection window.
 - A candidate label length of at least 24 characters.
 - Shannon entropy of at least 3.5 bits per character.
-- At least two labels remaining as the observed domain suffix.
+- At least two trailing labels after the candidate label.
+
+The reported suffix is the literal observed suffix from the query name; it is not guaranteed to be the registrable domain. Public-suffix awareness is not implemented yet.
 
 A single long query is not enough to trigger a finding. Results include the client, domain suffix, resolver addresses, query count, unique-label count, entropy measurements, timestamps, and up to five sample query names.
 
@@ -339,6 +341,7 @@ The automated test suite covers:
 - Vertical UDP port-scan detection.
 - Horizontal UDP port-scan detection.
 - Detection thresholds and time windows.
+- DNS query extraction and tunnelling-like burst heuristics.
 - CLI behavior.
 - JSON report generation.
 - Capture-format compatibility.

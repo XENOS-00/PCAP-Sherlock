@@ -79,25 +79,30 @@ def main() -> None:
     print(f"Total packets: {stats.packet_count}")
 
     print("\n--- PROTOCOL STATISTICS ---")
+    print(f"{'Protocol':<15} {'Packets':>8}")
     for protocol, count in stats.protocol_counts.items():
-        print(f"{protocol:<15} {count}")
+        print(f"{protocol:<15} {count:>8}")
 
     print("\n--- SOURCE IP ADDRESSES ---")
+    print(f"{'Source IP':<25} {'Packets':>8}")
     for address, count in stats.source_ips.items():
-        print(f"{address:<25} {count}")
+        print(f"{address:<25} {count:>8}")
 
     print("\n--- DESTINATION IP ADDRESSES ---")
+    print(f"{'Destination IP':<25} {'Packets':>8}")
     for address, count in stats.destination_ips.items():
-        print(f"{address:<25} {count}")
+        print(f"{address:<25} {count:>8}")
 
     print("\n--- PORT STATISTICS ---")
     print("Source ports:")
+    print(f"  {'Port':<10} {'Packets':>8}")
     for port, count in stats.source_ports.items():
-        print(f"  {port:<10} {count}")
+        print(f"  {port:<10} {count:>8}")
 
     print("Destination ports:")
+    print(f"  {'Port':<10} {'Packets':>8}")
     for port, count in stats.destination_ports.items():
-        print(f"  {port:<10} {count}")
+        print(f"  {port:<10} {count:>8}")
 
     print("\n--- NETWORK CONVERSATIONS ---")
     for conversation in stats.conversations:

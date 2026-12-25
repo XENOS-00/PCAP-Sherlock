@@ -4,7 +4,18 @@ from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from math import log2
+
+import tldextract
+
 from pcap_sherlock.capture import CaptureData, DNSQuery
+
+
+# Use the bundled Public Suffix List snapshot; capture analysis must not
+# perform network requests to discover or refresh suffix data.
+_DOMAIN_EXTRACTOR = tldextract.TLDExtract(
+    suffix_list_urls=(),
+    include_psl_private_domains=True,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +58,20 @@ def _shannon_entropy(value: str) -> float:
         (count / length) * log2(count / length)
         for count in counts.values()
     )
+
+
+def _registrable_domain(query_name: str) -> str | None:
+    """Return the PSL-based registrable domain, if the suffix is known."""
+
+    hostname = query_name.rstrip(".").lower()
+    try:
+        hostname = hostname.encode("idna").decode("ascii")
+    except UnicodeError:
+        return None
+
+    extracted = _DOMAIN_EXTRACTOR(hostname)
+    domain = extracted.top_domain_under_public_suffix
+    return domain.lower() if domain else None
 
 
 def _candidate_for_query(
@@ -107,7 +132,7 @@ def detect_dns_tunneling(
     """Find bursts of distinct, long, high-entropy DNS subdomain labels.
 
     This conservative heuristic requires multiple distinct labels from one
-    client under the same observed domain suffix within a time window. A
+    client under the same PSL-based registrable domain within a time window. A
     single long query is not sufficient. Findings are investigation leads,
     not proof of DNS tunnelling or malicious activity.
     """
@@ -149,7 +174,12 @@ def detect_dns_tunneling(
         if candidate is None:
             continue
 
-        key = (query.source_ip, candidate.domain_suffix)
+        # Changing subdomain depth must not split one activity cluster.
+        # Fall back to the observed suffix when the PSL has no matching rule.
+        domain_suffix = (
+            _registrable_domain(query.query_name) or candidate.domain_suffix
+        )
+        key = (query.source_ip, domain_suffix)
         groups.setdefault(key, []).append(candidate)
 
     findings = []

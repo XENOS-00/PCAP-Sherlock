@@ -49,10 +49,15 @@ _DNS_QUERY_TYPE_NAMES = {
 def _format_dns_query_types(query_types: tuple[int, ...]) -> str:
     """Format DNS query types with known mnemonics and numeric codes."""
 
-    return ", ".join(
-        f"{_DNS_QUERY_TYPE_NAMES.get(value, f'TYPE{value}')} ({value})"
-        for value in query_types
-    )
+    formatted = []
+    for value in query_types:
+        name = _DNS_QUERY_TYPE_NAMES.get(value)
+        if name is None:
+            name = f"TYPE{value}"
+        formatted.append(f"{name} ({value})")
+
+    return ", ".join(formatted)
+
 
 def _format_udp_endpoint(address: str, port: int) -> str:
     """Format an IPv4 or IPv6 UDP endpoint."""

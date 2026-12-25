@@ -72,7 +72,7 @@ When a captured ICMPv4 or ICMPv6 Destination Unreachable message quotes a UDP pa
 
 **5. DNS tunnelling-like activity detection**
 
-Identifies a burst of distinct, long, high-entropy DNS subdomain labels from one client under the same observed domain suffix.
+Identifies a burst of distinct, long, high-entropy DNS subdomain labels from one client under the same registrable domain, derived from the Public Suffix List (PSL).
 
 The initial heuristic requires:
 - At least 8 distinct candidate labels.
@@ -81,7 +81,7 @@ The initial heuristic requires:
 - Shannon entropy of at least 3.5 bits per character.
 - At least two trailing labels after the candidate label.
 
-The reported suffix is the literal observed suffix from the query name; it is not guaranteed to be the registrable domain. Public-suffix awareness is not implemented yet.
+The reported `domain_suffix` is the PSL-derived registrable domain. This keeps queries grouped when their nested subdomains change. Private PSL suffixes are included so unrelated tenants on shared hosting providers are not merged into one group. The parser uses the bundled PSL snapshot and does not make network requests during capture analysis; upgrading `tldextract` updates that snapshot.
 
 A single long query is not enough to trigger a finding. Results include the client, domain suffix, resolver addresses, query count, unique-label count, entropy measurements, timestamps, and up to five sample query names.
 
@@ -117,6 +117,7 @@ All findings represent potentially suspicious behavior, not confirmed malicious 
 |---|---|
 | Python | Main programming language |
 | PyPCAPKit | Packet capture parsing |
+| tldextract | Offline Public Suffix List domain grouping |
 | argparse | Command-line interface |
 | pytest | Automated testing |
 | JSON | Structured reporting |
@@ -403,7 +404,7 @@ Current limitations include:
 - Scan detection does not establish whether a destination port is open, closed, or filtered.
 - IPv6 scan detection has dedicated synthetic tests, but broader validation against diverse real-world captures remains necessary.
 - No TCP stream reconstruction.
-- DNS tunnelling-like detection currently uses a conservative long-label/entropy burst heuristic; it does not detect every tunnelling method and may produce false positives.
+- DNS tunnelling-like detection currently uses a conservative long-label/entropy burst heuristic with PSL-based domain grouping; it does not detect every tunnelling method and may produce false positives.
 - Beaconing detection is not yet implemented.
 - No graphical interface.
 - Detection results require human interpretation and may produce false positives.

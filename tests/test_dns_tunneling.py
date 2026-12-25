@@ -1,0 +1,290 @@
+"""Tests for heuristic DNS tunnelling detection."""
+
+import hashlib
+import json
+import socket
+import struct
+import sys
+
+import pytest
+
+from pcap_sherlock.capture import load_capture
+from pcap_sherlock.detectors.dns_tunneling import detect_dns_tunneling
+from pcap_sherlock.cli import main
+
+
+def build_dns_frame(
+    query_name,
+    timestamp_us,
+    *,
+    response=False,
+    source_ip="192.0.2.10",
+    destination_ip="198.51.100.53",
+    packet_id=1,
+):
+    labels = query_name.rstrip(".").split(".")
+    encoded_name = b"".join(
+        bytes([len(label.encode("ascii"))]) + label.encode("ascii")
+        for label in labels
+    ) + b"\x00"
+
+    flags = 0x8180 if response else 0x0100
+    dns = (
+        struct.pack("!HHHHHH", packet_id, flags, 1, 0, 0, 0)
+        + encoded_name
+        + struct.pack("!HH", 1, 1)
+    )
+
+    source_port, destination_port = (53, 53000) if response else (53000, 53)
+    udp = struct.pack(
+        "!HHHH",
+        source_port,
+        destination_port,
+        8 + len(dns),
+        0,
+    ) + dns
+
+    ip_header = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45,
+        0,
+        20 + len(udp),
+        packet_id,
+        0x4000,
+        64,
+        17,
+        0,
+        socket.inet_aton(source_ip),
+        socket.inet_aton(destination_ip),
+    )
+
+    ethernet = bytes.fromhex("00112233445566778899aabb0800")
+    return timestamp_us, ethernet + ip_header + udp
+
+
+def write_capture(tmp_path, packets, filename="dns-test.pcap"):
+    global_header = struct.pack(
+        "<IHHIIII",
+        0xA1B2C3D4,
+        2,
+        4,
+        0,
+        0,
+        65535,
+        1,
+    )
+
+    records = []
+    for timestamp_us, packet in packets:
+        seconds, microseconds = divmod(timestamp_us, 1_000_000)
+        record_header = struct.pack(
+            "<IIII",
+            1700000000 + seconds,
+            microseconds,
+            len(packet),
+            len(packet),
+        )
+        records.append(record_header + packet)
+
+    path = tmp_path / filename
+    path.write_bytes(global_header + b"".join(records))
+    return path
+
+
+def encoded_label(index):
+    return hashlib.sha256(f"pcap-sherlock-dns-{index}".encode()).hexdigest()[:32]
+
+
+def tunnel_queries(count=8, spacing_us=100_000):
+    return [
+        build_dns_frame(
+            f"{encoded_label(index)}.example.com",
+            index * spacing_us,
+            packet_id=index + 1,
+        )
+        for index in range(count)
+    ]
+
+
+def test_capture_collects_dns_questions(tmp_path):
+    capture_path = write_capture(
+        tmp_path,
+        [build_dns_frame("www.example.com", 0)],
+    )
+
+    capture = load_capture(capture_path)
+
+    assert len(capture.dns_queries) == 1
+    query = capture.dns_queries[0]
+    assert query.source_ip == "192.0.2.10"
+    assert query.destination_ip == "198.51.100.53"
+    assert query.query_name == "www.example.com"
+    assert query.query_type == 1
+
+
+def test_capture_does_not_collect_dns_responses_as_queries(tmp_path):
+    capture_path = write_capture(
+        tmp_path,
+        [
+            build_dns_frame(
+                "www.example.com",
+                0,
+                response=True,
+                source_ip="198.51.100.53",
+                destination_ip="192.0.2.10",
+            )
+        ],
+    )
+
+    capture = load_capture(capture_path)
+
+    assert capture.dns_queries == ()
+
+
+def test_detects_burst_of_distinct_high_entropy_subdomains(tmp_path):
+    capture = load_capture(
+        write_capture(tmp_path, tunnel_queries())
+    )
+
+    findings = detect_dns_tunneling(capture)
+
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.source_ip == "192.0.2.10"
+    assert finding.domain_suffix == "example.com"
+    assert finding.unique_label_count == 8
+    assert finding.query_count == 8
+    assert finding.duration_seconds == pytest.approx(0.7)
+    assert finding.average_label_entropy > 3.5
+    assert finding.max_label_length == 32
+    assert len(finding.sample_queries) == 5
+    assert finding.resolver_ips == ("198.51.100.53",)
+
+
+def test_does_not_flag_a_single_long_high_entropy_query(tmp_path):
+    capture = load_capture(
+        write_capture(tmp_path, tunnel_queries(count=1))
+    )
+
+    assert detect_dns_tunneling(capture) == ()
+
+
+def test_does_not_flag_repeated_identical_labels(tmp_path):
+    label = encoded_label(1)
+    packets = [
+        build_dns_frame(
+            f"{label}.example.com",
+            index * 100_000,
+            packet_id=index + 1,
+        )
+        for index in range(12)
+    ]
+    capture = load_capture(write_capture(tmp_path, packets))
+
+    assert detect_dns_tunneling(capture) == ()
+
+
+def test_does_not_flag_low_entropy_labels(tmp_path):
+    packets = [
+        build_dns_frame(
+            f"{chr(97 + index)}{'a' * 31}.example.com",
+            index * 100_000,
+            packet_id=index + 1,
+        )
+        for index in range(8)
+    ]
+    capture = load_capture(write_capture(tmp_path, packets))
+
+    assert detect_dns_tunneling(capture) == ()
+
+
+def test_respects_detection_window(tmp_path):
+    capture = load_capture(
+        write_capture(
+            tmp_path,
+            tunnel_queries(count=8, spacing_us=10_000_000),
+        )
+    )
+
+    assert detect_dns_tunneling(
+        capture,
+        window_seconds=30,
+    ) == ()
+
+
+def test_groups_findings_by_client_and_domain_suffix(tmp_path):
+    packets = tunnel_queries()
+    packets.extend(
+        build_dns_frame(
+            f"{encoded_label(index + 20)}.other.example.net",
+            index * 100_000,
+            source_ip="192.0.2.11",
+            packet_id=index + 30,
+        )
+        for index in range(8)
+    )
+    capture = load_capture(write_capture(tmp_path, packets))
+
+    findings = detect_dns_tunneling(capture)
+
+    assert len(findings) == 2
+    assert {
+        (item.source_ip, item.domain_suffix)
+        for item in findings
+    } == {
+        ("192.0.2.10", "example.com"),
+        ("192.0.2.11", "example.net"),
+    }
+
+
+def test_cli_prints_and_serializes_dns_finding(
+    monkeypatch, capsys, tmp_path
+):
+    capture_path = write_capture(tmp_path, tunnel_queries())
+    report_path = tmp_path / "dns-report.json"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "pcap-sherlock",
+            str(capture_path),
+            "--json-report",
+            str(report_path),
+        ],
+    )
+
+    main()
+
+    output = capsys.readouterr().out
+    assert "Potential DNS tunnelling-like activity" in output
+    assert "Unique long labels:    8" in output
+    assert "example.com" in output
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["findings"]["count"] == 1
+    finding = report["findings"]["items"][0]
+    assert finding["type"] == "dns_tunneling_heuristic"
+    assert finding["source_ip"] == "192.0.2.10"
+    assert finding["unique_label_count"] == 8
+    assert len(finding["sample_queries"]) == 5
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"min_unique_labels": 1},
+        {"min_unique_labels": True},
+        {"window_seconds": 0},
+        {"window_seconds": float("inf")},
+        {"minimum_label_length": 0},
+        {"minimum_entropy": 9},
+    ],
+)
+def test_rejects_invalid_detection_parameters(tmp_path, kwargs):
+    capture = load_capture(
+        write_capture(tmp_path, tunnel_queries(count=1))
+    )
+
+    with pytest.raises(ValueError):
+        detect_dns_tunneling(capture, **kwargs)

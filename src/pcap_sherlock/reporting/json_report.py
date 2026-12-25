@@ -15,6 +15,7 @@ from pcap_sherlock.detectors.udp_scan import (
     HorizontalUDPPortScanFinding,
     UDPPortScanFinding,
 )
+from pcap_sherlock.detectors.dns_tunneling import DNSTunnelingFinding
 
 
 class ReportWriteError(Exception):
@@ -31,6 +32,7 @@ def build_json_report(
     horizontal_udp_port_scan_findings: tuple[
         HorizontalUDPPortScanFinding, ...
     ] = (),
+    dns_tunneling_findings: tuple[DNSTunnelingFinding, ...] = (),
 ) -> dict[str, Any]:
     """Build a structured JSON report."""
 
@@ -64,6 +66,14 @@ def build_json_report(
             **asdict(finding),
         }
         for finding in horizontal_udp_port_scan_findings
+    )
+
+    findings.extend(
+        {
+            "type": "dns_tunneling_heuristic",
+            **asdict(finding),
+        }
+        for finding in dns_tunneling_findings
     )
 
     return {
@@ -105,6 +115,7 @@ def write_json_report(
     horizontal_udp_port_scan_findings: tuple[
         HorizontalUDPPortScanFinding, ...
     ] = (),
+    dns_tunneling_findings: tuple[DNSTunnelingFinding, ...] = (),
 ) -> Path:
     """Write the analysis results to a JSON file."""
 
@@ -139,6 +150,7 @@ def write_json_report(
             horizontal_port_scan_findings,
             udp_port_scan_findings,
             horizontal_udp_port_scan_findings,
+            dns_tunneling_findings,
         )
 
         path.write_text(

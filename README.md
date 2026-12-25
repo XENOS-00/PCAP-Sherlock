@@ -70,6 +70,21 @@ UDP scan findings are heuristic because UDP has no TCP-style handshake. They are
 
 When a captured ICMPv4 or ICMPv6 Destination Unreachable message quotes a UDP packet from a detected scan window, PCAP-Sherlock attaches it as supporting evidence. Matching uses both quoted IP addresses and UDP ports; the response must arrive within 10 seconds of the matching probe.
 
+**5. DNS tunnelling-like activity detection**
+
+Identifies a burst of distinct, long, high-entropy DNS subdomain labels from one client under the same observed domain suffix.
+
+The initial heuristic requires:
+- At least 8 distinct candidate labels.
+- A 60-second detection window.
+- A candidate label length of at least 24 characters.
+- Shannon entropy of at least 3.5 bits per character.
+- At least two labels remaining as the observed domain suffix.
+
+A single long query is not enough to trigger a finding. Results include the client, domain suffix, resolver addresses, query count, unique-label count, entropy measurements, timestamps, and up to five sample query names.
+
+This is a heuristic for investigation. Long, high-entropy DNS labels can also occur in legitimate services, and the detector does not prove DNS tunnelling or data exfiltration.
+
 **Default detection configuration**
 
 | Detector | Minimum unique items | Detection window |
@@ -78,6 +93,7 @@ When a captured ICMPv4 or ICMPv6 Destination Unreachable message quotes a UDP pa
 | Horizontal TCP scan | 10 destination hosts | 10 seconds |
 | Vertical UDP scan | 10 destination ports | 10 seconds |
 | Horizontal UDP scan | 10 destination hosts | 10 seconds |
+| DNS tunnelling-like activity | 8 distinct high-entropy labels | 60 seconds |
 
 Detection results include relevant source and destination addresses, ports or hosts, packet counts, timestamps, and scan duration.
 
@@ -88,7 +104,7 @@ All findings represent potentially suspicious behavior, not confirmed malicious 
 - Human-readable terminal output.
 - Structured JSON reports.
 - Protocol and network statistics.
-- Security findings with supporting evidence, including correlated ICMP responses for UDP scans.
+- Security findings with supporting evidence, including correlated ICMP responses for UDP scans and query samples for DNS anomaly findings.
 - Capture filename and packet count.
 - Protection against accidentally overwriting the original capture when saving JSON reports.
 - Detection of output paths referring to the input capture through symbolic links and hard links.
@@ -286,6 +302,7 @@ Supported finding types:
 | `tcp_syn_horizontal_port_scan` | Horizontal TCP SYN port scan |
 | `udp_port_scan` | Vertical UDP port scan |
 | `udp_horizontal_port_scan` | Horizontal UDP port scan |
+| `dns_tunneling_heuristic` | Burst of distinct long, high-entropy DNS subdomain labels |
 
 Finding evidence includes:
 
@@ -383,7 +400,7 @@ Current limitations include:
 - Scan detection does not establish whether a destination port is open, closed, or filtered.
 - IPv6 scan detection has dedicated synthetic tests, but broader validation against diverse real-world captures remains necessary.
 - No TCP stream reconstruction.
-- DNS anomaly detection is not yet implemented.
+- DNS tunnelling-like detection currently uses a conservative long-label/entropy burst heuristic; it does not detect every tunnelling method and may produce false positives.
 - Beaconing detection is not yet implemented.
 - No graphical interface.
 - Detection results require human interpretation and may produce false positives.
@@ -394,7 +411,7 @@ Planned improvements include:
 
 - Broader testing with diverse real-world PCAP and PCAPNG captures.
 - More comprehensive IPv6 testing.
-- DNS anomaly detection.
+- Broader DNS anomaly coverage, including response-code patterns and query/response correlation.
 - Repeated-connection and beaconing detection.
 - Improved security findings and severity classification.
 - Configurable detection thresholds.

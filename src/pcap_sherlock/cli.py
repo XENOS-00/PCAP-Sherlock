@@ -5,6 +5,7 @@ import argparse
 from pcap_sherlock import __version__
 from pcap_sherlock.analyzer import analyze_capture
 from pcap_sherlock.capture import CaptureReadError, load_capture
+from pcap_sherlock.detectors.dns_tunneling import detect_dns_tunneling
 from pcap_sherlock.detectors.port_scan import (
     detect_tcp_horizontal_port_scans,
     detect_tcp_port_scans,
@@ -94,6 +95,7 @@ def main() -> None:
             capture,
             context=udp_context,
         )
+        dns_findings = detect_dns_tunneling(capture)
 
         report_path = None
 
@@ -105,6 +107,7 @@ def main() -> None:
                 horizontal_port_scan_findings=horizontal_findings,
                 udp_port_scan_findings=udp_findings,
                 horizontal_udp_port_scan_findings=horizontal_udp_findings,
+                dns_tunneling_findings=dns_findings,
             )
 
     except (
@@ -161,8 +164,9 @@ def main() -> None:
         and not horizontal_findings
         and not udp_findings
         and not horizontal_udp_findings
+        and not dns_findings
     ):
-        print("No supported TCP or UDP scan patterns detected.")
+        print("No supported suspicious traffic patterns detected.")
 
     finding_number = 1
 
@@ -234,15 +238,37 @@ def main() -> None:
         _print_icmp_response_evidence(finding.icmp_responses)
         finding_number += 1
 
+    for finding in dns_findings:
+        print(
+            f"\nFinding #{finding_number}: "
+            "Potential DNS tunnelling-like activity"
+        )
+        print(f"  Source IP:             {finding.source_ip}")
+        print(f"  Domain suffix:         {finding.domain_suffix}")
+        print(f"  Unique long labels:    {finding.unique_label_count}")
+        print(f"  DNS queries:           {finding.query_count}")
+        print(f"  Duration:              {finding.duration_seconds:.3f} seconds")
+        print(f"  Average label entropy: {finding.average_label_entropy:.3f} bits/character")
+        print(f"  Maximum label length:  {finding.max_label_length}")
+        print(f"  Resolver IPs:          {', '.join(finding.resolver_ips)}")
+        print(f"  Query types:           {', '.join(map(str, finding.query_types))}")
+        print(f"  First seen:            {finding.first_seen}")
+        print(f"  Last seen:             {finding.last_seen}")
+        print("  Sample queries:")
+        for query_name in finding.sample_queries:
+            print(f"    {query_name}")
+        finding_number += 1
+
     if (
         vertical_findings
         or horizontal_findings
         or udp_findings
         or horizontal_udp_findings
+        or dns_findings
     ):
         print(
-            "\nNote: These findings indicate potentially suspicious "
-            "scanning behavior, not confirmed malicious activity."
+            "\nNote: These findings are heuristic indicators of potentially "
+            "suspicious behavior, not confirmation of malicious activity."
         )
 
     if report_path:

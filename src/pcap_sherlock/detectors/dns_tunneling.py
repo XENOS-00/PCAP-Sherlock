@@ -1,0 +1,240 @@
+"""Detect DNS query patterns that may indicate tunnelling-like activity."""
+
+from collections import Counter
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from math import log2
+from typing import Iterable
+
+from pcap_sherlock.capture import CaptureData, DNSQuery
+
+
+@dataclass(frozen=True, slots=True)
+class DNSTunnelingFinding:
+    """Describe a burst of distinct, long, high-entropy DNS labels."""
+
+    source_ip: str
+    domain_suffix: str
+    resolver_ips: tuple[str, ...]
+    query_types: tuple[int, ...]
+    query_count: int
+    unique_label_count: int
+    first_seen: str
+    last_seen: str
+    duration_seconds: float
+    average_label_entropy: float
+    max_label_length: int
+    sample_queries: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Candidate:
+    """A DNS question containing one suspicious-looking subdomain label."""
+
+    query: DNSQuery
+    label: str
+    entropy: float
+    domain_suffix: str
+
+
+def _shannon_entropy(value: str) -> float:
+    """Return Shannon entropy in bits per character."""
+
+    if not value:
+        return 0.0
+
+    counts = Counter(value)
+    length = len(value)
+    return -sum(
+        (count / length) * log2(count / length)
+        for count in counts.values()
+    )
+
+
+def _candidate_for_query(
+    query: DNSQuery,
+    minimum_label_length: int,
+    minimum_entropy: float,
+) -> _Candidate | None:
+    """Find a long, high-entropy subdomain label with a two-label suffix."""
+
+    labels = query.query_name.rstrip(".").lower().split(".")
+    if len(labels) < 3:
+        return None
+
+    # Leave at least two labels to identify the queried domain suffix.
+    for index, label in enumerate(labels[:-2]):
+        if len(label) < minimum_label_length:
+            continue
+
+        entropy = _shannon_entropy(label)
+        if entropy < minimum_entropy:
+            continue
+
+        suffix = ".".join(labels[index + 1:])
+        if suffix:
+            return _Candidate(
+                query=query,
+                label=label,
+                entropy=entropy,
+                domain_suffix=suffix,
+            )
+
+    return None
+
+
+def _validated_window(window_seconds: float) -> Decimal:
+    try:
+        window = Decimal(str(window_seconds))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError(
+            "window_seconds must be a positive finite number"
+        ) from None
+
+    if not window.is_finite() or window <= 0:
+        raise ValueError(
+            "window_seconds must be a positive finite number"
+        )
+
+    return window
+
+
+def detect_dns_tunneling(
+    capture: CaptureData,
+    min_unique_labels: int = 8,
+    window_seconds: float = 60.0,
+    minimum_label_length: int = 24,
+    minimum_entropy: float = 3.5,
+) -> tuple[DNSTunnelingFinding, ...]:
+    """Find bursts of distinct, long, high-entropy DNS subdomain labels.
+
+    This conservative heuristic requires multiple distinct labels from one
+    client under the same observed domain suffix within a time window. A
+    single long query is not sufficient. Findings are investigation leads,
+    not proof of DNS tunnelling or malicious activity.
+    """
+
+    if (
+        not isinstance(min_unique_labels, int)
+        or isinstance(min_unique_labels, bool)
+        or min_unique_labels < 2
+    ):
+        raise ValueError("min_unique_labels must be an integer of at least 2")
+
+    if (
+        not isinstance(minimum_label_length, int)
+        or isinstance(minimum_label_length, bool)
+        or minimum_label_length < 1
+    ):
+        raise ValueError("minimum_label_length must be a positive integer")
+
+    try:
+        entropy_threshold = float(minimum_entropy)
+    except (TypeError, ValueError):
+        raise ValueError("minimum_entropy must be between 0 and 8") from None
+
+    if not 0 <= entropy_threshold <= 8:
+        raise ValueError("minimum_entropy must be between 0 and 8")
+
+    window = _validated_window(window_seconds)
+
+    groups: dict[tuple[str, str], list[_Candidate]] = {}
+    for query in capture.dns_queries:
+        candidate = _candidate_for_query(
+            query,
+            minimum_label_length,
+            entropy_threshold,
+        )
+        if candidate is None:
+            continue
+
+        key = (query.source_ip, candidate.domain_suffix)
+        groups.setdefault(key, []).append(candidate)
+
+    findings = []
+
+    for (source_ip, domain_suffix), candidates in sorted(groups.items()):
+        candidates.sort(
+            key=lambda item: (item.query.timestamp, item.query.query_name)
+        )
+
+        active_labels: Counter[str] = Counter()
+        left = 0
+        best: tuple[int, Decimal, int] | None = None
+
+        for right, candidate in enumerate(candidates):
+            timestamp = candidate.query.timestamp
+            active_labels[candidate.label] += 1
+
+            while (
+                timestamp - candidates[left].query.timestamp > window
+            ):
+                old_label = candidates[left].label
+                active_labels[old_label] -= 1
+                if active_labels[old_label] == 0:
+                    del active_labels[old_label]
+                left += 1
+
+            unique_count = len(active_labels)
+            if unique_count < min_unique_labels:
+                continue
+
+            duration = timestamp - candidates[left].query.timestamp
+            if (
+                best is None
+                or unique_count > best[0]
+                or (unique_count == best[0] and duration < best[1])
+            ):
+                best = (unique_count, duration, left)
+                best_right = right
+
+        if best is None:
+            continue
+
+        unique_count, duration, best_left = best
+        selected = candidates[best_left:best_right + 1]
+
+        # Keep one representative per label for the aggregate measurements.
+        label_entropy: dict[str, float] = {}
+        for item in selected:
+            label_entropy.setdefault(item.label, item.entropy)
+
+        sample_queries = tuple(
+            dict.fromkeys(item.query.query_name for item in selected)
+        )[:5]
+
+        findings.append(
+            DNSTunnelingFinding(
+                source_ip=source_ip,
+                domain_suffix=domain_suffix,
+                resolver_ips=tuple(sorted({
+                    item.query.destination_ip for item in selected
+                })),
+                query_types=tuple(sorted({
+                    item.query.query_type for item in selected
+                })),
+                query_count=len(selected),
+                unique_label_count=unique_count,
+                first_seen=selected[0].query.packet_time,
+                last_seen=selected[-1].query.packet_time,
+                duration_seconds=float(duration),
+                average_label_entropy=round(
+                    sum(label_entropy.values()) / len(label_entropy), 3
+                ),
+                max_label_length=max(
+                    len(label) for label in label_entropy
+                ),
+                sample_queries=sample_queries,
+            )
+        )
+
+    return tuple(
+        sorted(
+            findings,
+            key=lambda item: (
+                item.source_ip,
+                item.domain_suffix,
+                item.first_seen,
+            ),
+        )
+    )

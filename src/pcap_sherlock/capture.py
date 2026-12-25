@@ -43,6 +43,18 @@ class UDPProbe:
 
 
 @dataclass(frozen=True, slots=True)
+class DNSQuery:
+    """Compact representation of a decoded DNS question."""
+
+    source_ip: str
+    destination_ip: str
+    query_name: str
+    query_type: int
+    timestamp: Decimal
+    packet_time: str
+
+
+@dataclass(frozen=True, slots=True)
 class ICMPPacket:
     """Compact ICMP Destination Unreachable record."""
 
@@ -70,6 +82,7 @@ class CaptureData:
     conversations: dict[tuple[str, str, str], int]
     tcp_probes: tuple[TCPProbe, ...]
     udp_probes: tuple[UDPProbe, ...]
+    dns_queries: tuple[DNSQuery, ...]
     icmp_packets: tuple[ICMPPacket, ...]
 
 
@@ -128,6 +141,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
 
     tcp_probes: list[TCPProbe] = []
     udp_probes: list[UDPProbe] = []
+    dns_queries: list[DNSQuery] = []
     icmp_packets: list[ICMPPacket] = []
     packet_count = 0
 
@@ -247,6 +261,29 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                 )
                             )
 
+                    if "DNS" in aliases:
+                        dns_info = frame["DNS"].info
+                        if not dns_info.flags.qr and dns_info.question:
+                            timestamp = _packet_timestamp(frame)
+                            if timestamp is not None:
+                                timestamp_value, packet_time = timestamp
+                                for question in dns_info.question:
+                                    query_name = question.name.name
+                                    query_type = _numeric_protocol_field(
+                                        question.type
+                                    )
+                                    if query_name and query_type is not None:
+                                        dns_queries.append(
+                                            DNSQuery(
+                                                source_ip=src_ip,
+                                                destination_ip=dst_ip,
+                                                query_name=query_name.rstrip(".").lower(),
+                                                query_type=query_type,
+                                                timestamp=timestamp_value,
+                                                packet_time=packet_time,
+                                            )
+                                        )
+
                     endpoint_a = src_ip
                     endpoint_b = dst_ip
 
@@ -340,5 +377,6 @@ def load_capture(file_path: str | Path) -> CaptureData:
         conversations=dict(conversations),
         tcp_probes=tuple(tcp_probes),
         udp_probes=tuple(udp_probes),
+        dns_queries=tuple(dns_queries),
         icmp_packets=tuple(icmp_packets),
     )

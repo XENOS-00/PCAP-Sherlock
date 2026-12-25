@@ -20,14 +20,18 @@ def test_load_capture_reads_pcapng():
 
     assert capture.packet_count == 1
 
-    frame = capture.extraction.frame[0]
-
-    assert frame.protochain.aliases == (
-        "Ethernet",
-        "IPv4",
-        "UDP",
-        "DNS",
-    )
+    assert capture.protocol_counts == {
+        "Ethernet": 1,
+        "IPv4": 1,
+        "UDP": 1,
+        "DNS": 1,
+    }
+    assert len(capture.udp_probes) == 1
+    assert capture.udp_probes[0].source_ip == "192.0.2.10"
+    assert capture.udp_probes[0].destination_ip == "198.51.100.53"
+    assert capture.udp_probes[0].source_port == 53000
+    assert capture.udp_probes[0].destination_port == 53
+    assert not hasattr(capture, "extraction")
 
 
 def test_analyzer_processes_pcapng():

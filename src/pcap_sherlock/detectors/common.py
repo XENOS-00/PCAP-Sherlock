@@ -1,4 +1,4 @@
-"""Shared utilities for network scan detection."""
+"""Shared utilities for TCP/UDP scan detection and ICMP correlation."""
 
 from bisect import bisect_right
 from collections import Counter
@@ -7,83 +7,18 @@ from decimal import Decimal, InvalidOperation
 from ipaddress import ip_address
 from typing import Iterator, TypeVar
 
-from pcap_sherlock.capture import CaptureData
+from pcap_sherlock.capture import CaptureData, TCPProbe, UDPProbe
 
 
 ScanKey = TypeVar("ScanKey", int, str)
 
 
-@dataclass(frozen=True)
-class TCPProbe:
-    """Represent an initial TCP SYN probe."""
-
-    source_ip: str
-    destination_ip: str
-    destination_port: int
-    timestamp: Decimal
-    packet_time: str
-
-
 def iter_initial_tcp_syn_probes(
     capture: CaptureData,
 ) -> Iterator[TCPProbe]:
-    """Yield initial TCP SYN probes from a capture."""
+    """Yield compact initial TCP SYN probes collected during capture loading."""
 
-    for frame in capture.extraction.frame:
-        aliases = frame.protochain.aliases
-
-        if "TCP" not in aliases:
-            continue
-
-        if "IPv4" in aliases:
-            ip_info = frame["IP"].info
-        elif "IPv6" in aliases:
-            ip_info = frame["IPv6"].info
-        else:
-            continue
-
-        tcp_info = frame["TCP"].info
-
-        flags = tcp_info.flags
-
-        if (
-            not flags.syn
-            or flags.ack
-            or flags.fin
-            or flags.rst
-        ):
-            continue
-
-        frame_info = frame.info
-
-        timestamp_value = getattr(frame_info, "time_epoch", None)
-
-        if timestamp_value is None:
-            timestamp_value = getattr(
-                frame_info,
-                "timestamp_epoch",
-                None,
-            )
-
-        packet_datetime = getattr(frame_info, "time", None)
-
-        if packet_datetime is None:
-            packet_datetime = getattr(
-                frame_info,
-                "timestamp",
-                None,
-            )
-
-        if timestamp_value is None or packet_datetime is None:
-            raise ValueError("Packet timestamp is unavailable")
-
-        yield TCPProbe(
-            source_ip=str(ip_info.src),
-            destination_ip=str(ip_info.dst),
-            destination_port=int(tcp_info.dstport.port),
-            timestamp=Decimal(str(timestamp_value)),
-            packet_time=packet_datetime.isoformat(),
-        )
+    yield from capture.tcp_probes
 
 
 def validate_scan_parameters(
@@ -128,7 +63,6 @@ def find_best_scan_window(
 
     key_counts: Counter[ScanKey] = Counter()
     left = 0
-
     best_result = None
     best_unique_count = 0
     best_duration = None
@@ -136,28 +70,19 @@ def find_best_scan_window(
     for right, (timestamp, key, _) in enumerate(packets):
         key_counts[key] += 1
 
-        # Remove packets outside the detection time window.
         while timestamp - packets[left][0] > window:
             old_key = packets[left][1]
             key_counts[old_key] -= 1
-
             if key_counts[old_key] == 0:
                 del key_counts[old_key]
-
             left += 1
 
-        # Remove redundant leading packets while preserving
-        # every unique destination port or host.
-        while (
-            left < right
-            and key_counts[packets[left][1]] > 1
-        ):
+        while left < right and key_counts[packets[left][1]] > 1:
             old_key = packets[left][1]
             key_counts[old_key] -= 1
             left += 1
 
         unique_count = len(key_counts)
-
         if unique_count < minimum:
             continue
 
@@ -175,7 +100,6 @@ def find_best_scan_window(
         ):
             best_unique_count = unique_count
             best_duration = duration
-
             best_result = (
                 tuple(sorted(key_counts)),
                 right - left + 1,
@@ -186,68 +110,11 @@ def find_best_scan_window(
 
     return best_result
 
-@dataclass(frozen=True)
-class UDPProbe:
-    """Represent a UDP packet used for scan detection."""
 
-    source_ip: str
-    destination_ip: str
-    source_port: int
-    destination_port: int
-    timestamp: Decimal
-    packet_time: str
+def iter_udp_probes(capture: CaptureData) -> Iterator[UDPProbe]:
+    """Yield compact UDP probes collected during capture loading."""
 
-
-def iter_udp_probes(
-    capture: CaptureData,
-) -> Iterator[UDPProbe]:
-    """Yield UDP packets from a capture."""
-
-    for frame in capture.extraction.frame:
-        aliases = frame.protochain.aliases
-
-        if "UDP" not in aliases:
-            continue
-
-        if "IPv4" in aliases:
-            ip_info = frame["IP"].info
-        elif "IPv6" in aliases:
-            ip_info = frame["IPv6"].info
-        else:
-            continue
-
-        udp_info = frame["UDP"].info
-        frame_info = frame.info
-
-        timestamp_value = getattr(frame_info, "time_epoch", None)
-
-        if timestamp_value is None:
-            timestamp_value = getattr(
-                frame_info,
-                "timestamp_epoch",
-                None,
-            )
-
-        packet_datetime = getattr(frame_info, "time", None)
-
-        if packet_datetime is None:
-            packet_datetime = getattr(
-                frame_info,
-                "timestamp",
-                None,
-            )
-
-        if timestamp_value is None or packet_datetime is None:
-            raise ValueError("Packet timestamp is unavailable")
-
-        yield UDPProbe(
-            source_ip=str(ip_info.src),
-            destination_ip=str(ip_info.dst),
-            source_port=int(udp_info.srcport.port),
-            destination_port=int(udp_info.dstport.port),
-            timestamp=Decimal(str(timestamp_value)),
-            packet_time=packet_datetime.isoformat(),
-        )
+    yield from capture.udp_probes
 
 
 @dataclass(frozen=True)
@@ -302,7 +169,7 @@ MAX_ICMP_RESPONSE_DELAY_SECONDS = Decimal("10")
 def _parse_quoted_udp_flow(
     packet: bytes,
 ) -> tuple[str, str, int, int] | None:
-    """Extract the IP addresses and UDP ports from a quoted IP packet."""
+    """Extract IP addresses and UDP ports from a quoted IP packet."""
 
     if not packet:
         return None
@@ -335,7 +202,6 @@ def _parse_quoted_udp_flow(
         next_header = packet[6]
         udp_offset = 40
 
-        # Walk common IPv6 extension headers to locate the UDP header.
         while next_header != 17:
             if next_header in (0, 43, 60):
                 if len(packet) < udp_offset + 2:
@@ -345,17 +211,13 @@ def _parse_quoted_udp_flow(
             elif next_header == 44:
                 if len(packet) < udp_offset + 8:
                     return None
-
                 fragment_field = int.from_bytes(
                     packet[udp_offset + 2:udp_offset + 4],
                     "big",
                 )
                 fragment_offset = (fragment_field >> 3) & 0x1FFF
-
-                # A non-initial fragment does not carry the UDP header.
                 if fragment_offset:
                     return None
-
                 extension_length = 8
 
             elif next_header == 51:
@@ -364,7 +226,6 @@ def _parse_quoted_udp_flow(
                 extension_length = (packet[udp_offset + 1] + 2) * 4
 
             else:
-                # ESP and unknown extension chains cannot be safely decoded.
                 return None
 
             if len(packet) < udp_offset + extension_length:
@@ -401,11 +262,11 @@ def correlate_udp_icmp_responses(
     capture: CaptureData,
     udp_probes: list[UDPProbe],
 ) -> tuple[CorrelatedUDPICMPResponse, ...]:
-    """Match ICMP Destination Unreachable messages to captured UDP probes.
+    """Match ICMP unreachable messages to their captured UDP probes.
 
-    Matching uses the quoted original IP addresses and both UDP ports. The
-    ICMP response must be addressed to the quoted probe source and arrive
-    within ten seconds after the closest preceding matching UDP probe.
+    The quoted original addresses and ports must match. A response must be
+    addressed to the quoted probe source and arrive no more than ten seconds
+    after the closest preceding matching probe.
     """
 
     probes_by_flow: dict[
@@ -422,71 +283,40 @@ def correlate_udp_icmp_responses(
         )
         probes_by_flow.setdefault(flow, []).append(probe)
 
-    probe_timestamps = {}
+    probe_timestamps: dict[tuple[str, str, int, int], list[Decimal]] = {}
     for flow, probes in probes_by_flow.items():
         probes.sort(key=lambda item: item.timestamp)
         probe_timestamps[flow] = [item.timestamp for item in probes]
 
     correlations = []
 
-    for frame in capture.extraction.frame:
-        aliases = frame.protochain.aliases
-
-        # PyPCAPKit 1.12.x uses ICMPv4; retain the earlier ICMP alias too.
-        if "ICMPv4" in aliases or "ICMP" in aliases:
-            protocol = "ICMPv4"
+    for packet in capture.icmp_packets:
+        if packet.protocol == "ICMPv4":
             expected_type = 3
             descriptions = ICMPV4_UNREACHABLE_DESCRIPTIONS
-            layer_name = "ICMPv4" if "ICMPv4" in aliases else "ICMP"
-            icmp_info = frame[layer_name].info
-            outer_ip = frame["IP"].info
-
-        elif "ICMPv6" in aliases:
-            protocol = "ICMPv6"
+        elif packet.protocol == "ICMPv6":
             expected_type = 1
             descriptions = ICMPV6_UNREACHABLE_DESCRIPTIONS
-            icmp_info = frame["ICMPv6"].info
-            outer_ip = frame["IPv6"].info
-
         else:
             continue
 
-        icmp_type = _numeric_protocol_field(icmp_info.type)
-        icmp_code = _numeric_protocol_field(icmp_info.code)
-        if icmp_type != expected_type or icmp_code is None:
+        if packet.icmp_type != expected_type:
             continue
 
-        quoted_packet = getattr(icmp_info, "data", None)
-        if not isinstance(quoted_packet, (bytes, bytearray, memoryview)):
-            continue
-
-        quoted_flow = _parse_quoted_udp_flow(bytes(quoted_packet))
+        quoted_flow = _parse_quoted_udp_flow(packet.data)
         if quoted_flow is None:
             continue
 
         source_ip, destination_ip, source_port, destination_port = quoted_flow
 
-        # The error must be sent back to the source of the quoted packet.
-        if str(outer_ip.dst) != source_ip:
+        if packet.destination_ip != source_ip:
             continue
 
         matching_probes = probes_by_flow.get(quoted_flow)
         if not matching_probes:
             continue
 
-        frame_info = frame.info
-        timestamp_value = getattr(frame_info, "time_epoch", None)
-        if timestamp_value is None:
-            timestamp_value = getattr(frame_info, "timestamp_epoch", None)
-
-        packet_datetime = getattr(frame_info, "time", None)
-        if packet_datetime is None:
-            packet_datetime = getattr(frame_info, "timestamp", None)
-
-        if timestamp_value is None or packet_datetime is None:
-            continue
-
-        response_timestamp = Decimal(str(timestamp_value))
+        response_timestamp = packet.timestamp
         timestamps = probe_timestamps[quoted_flow]
         probe_index = bisect_right(timestamps, response_timestamp) - 1
         if probe_index < 0:
@@ -501,23 +331,24 @@ def correlate_udp_icmp_responses(
             continue
 
         description = descriptions.get(
-            icmp_code,
-            f"Destination unreachable (code {icmp_code})",
+            packet.icmp_code,
+            f"Destination unreachable (code {packet.icmp_code})",
         )
+
         correlations.append(
             CorrelatedUDPICMPResponse(
                 probe=matching_probe,
                 response=UDPICMPResponse(
-                    protocol=protocol,
-                    icmp_type=icmp_type,
-                    icmp_code=icmp_code,
+                    protocol=packet.protocol,
+                    icmp_type=packet.icmp_type,
+                    icmp_code=packet.icmp_code,
                     description=description,
-                    responder_ip=str(outer_ip.src),
+                    responder_ip=packet.responder_ip,
                     quoted_source_ip=source_ip,
                     quoted_destination_ip=destination_ip,
                     quoted_source_port=source_port,
                     quoted_destination_port=destination_port,
-                    response_time=packet_datetime.isoformat(),
+                    response_time=packet.packet_time,
                 ),
             )
         )

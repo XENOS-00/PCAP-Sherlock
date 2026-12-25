@@ -174,13 +174,14 @@ def test_load_capture_reads_udp_packets(tmp_path):
 
     assert capture.packet_count == 1
 
-    frame = capture.extraction.frame[0]
+    assert len(capture.udp_probes) == 1
+    probe = capture.udp_probes[0]
 
-    assert "UDP" in frame.protochain.aliases
-    assert str(frame["IP"].info.src) == "192.0.2.10"
-    assert str(frame["IP"].info.dst) == "192.0.2.50"
-    assert int(frame["UDP"].info.srcport.port) == 53000
-    assert int(frame["UDP"].info.dstport.port) == 53
+    assert probe.source_ip == "192.0.2.10"
+    assert probe.destination_ip == "192.0.2.50"
+    assert probe.source_port == 53000
+    assert probe.destination_port == 53
+    assert not hasattr(capture, "extraction")
 
 def test_iter_udp_probes_extracts_packet_details(tmp_path):
     from pcap_sherlock.detectors.common import iter_udp_probes

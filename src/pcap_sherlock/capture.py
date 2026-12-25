@@ -1,7 +1,9 @@
-"""Read and parse PCAP and PCAPNG capture files."""
+"""Read PCAP and PCAPNG files into compact, reusable analysis data."""
 
 import warnings
+from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -17,21 +19,97 @@ class CaptureReadError(Exception):
     """Raised when a capture file cannot be parsed."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
+class TCPProbe:
+    """Compact representation of an initial TCP SYN probe."""
+
+    source_ip: str
+    destination_ip: str
+    destination_port: int
+    timestamp: Decimal
+    packet_time: str
+
+
+@dataclass(frozen=True, slots=True)
+class UDPProbe:
+    """Compact representation of a UDP datagram."""
+
+    source_ip: str
+    destination_ip: str
+    source_port: int
+    destination_port: int
+    timestamp: Decimal
+    packet_time: str
+
+
+@dataclass(frozen=True, slots=True)
+class ICMPPacket:
+    """Compact ICMP Destination Unreachable record."""
+
+    protocol: str
+    icmp_type: int
+    icmp_code: int
+    responder_ip: str
+    destination_ip: str
+    data: bytes
+    timestamp: Decimal
+    packet_time: str
+
+
+@dataclass(frozen=True, slots=True)
 class CaptureData:
-    """Store parsed capture information."""
+    """Store aggregate statistics and compact detection records."""
 
     path: Path
-    extraction: Any
+    packet_count: int
+    protocol_counts: dict[str, int]
+    source_ips: dict[str, int]
+    destination_ips: dict[str, int]
+    source_ports: dict[int, int]
+    destination_ports: dict[int, int]
+    conversations: dict[tuple[str, str, str], int]
+    tcp_probes: tuple[TCPProbe, ...]
+    udp_probes: tuple[UDPProbe, ...]
+    icmp_packets: tuple[ICMPPacket, ...]
 
-    @property
-    def packet_count(self) -> int:
-        """Return the number of parsed packets."""
-        return len(self.extraction.frame)
+
+def _packet_timestamp(frame: Any) -> tuple[Decimal, str] | None:
+    """Return a frame timestamp in numeric and display form."""
+
+    frame_info = frame.info
+    timestamp_value = getattr(frame_info, "time_epoch", None)
+
+    if timestamp_value is None:
+        timestamp_value = getattr(frame_info, "timestamp_epoch", None)
+
+    packet_datetime = getattr(frame_info, "time", None)
+
+    if packet_datetime is None:
+        packet_datetime = getattr(frame_info, "timestamp", None)
+
+    if timestamp_value is None or packet_datetime is None:
+        return None
+
+    return Decimal(str(timestamp_value)), packet_datetime.isoformat()
+
+
+def _numeric_protocol_field(value: Any) -> int | None:
+    """Convert a protocol enum or integer to an integer."""
+
+    value = getattr(value, "value", value)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def load_capture(file_path: str | Path) -> CaptureData:
-    """Load and parse a PCAP or PCAPNG file."""
+    """Parse a capture once without retaining full decoded packet objects.
+
+    PyPCAPKit is driven manually with auto=False and store=False. Each decoded
+    frame is converted immediately into aggregate counters or a compact probe
+    record, then released before the next frame is read.
+    """
 
     path = Path(file_path).expanduser()
 
@@ -40,6 +118,18 @@ def load_capture(file_path: str | Path) -> CaptureData:
 
     if not path.is_file():
         raise ValueError(f"Input path is not a file: {path}")
+
+    protocol_counts: Counter[str] = Counter()
+    source_ips: Counter[str] = Counter()
+    destination_ips: Counter[str] = Counter()
+    source_ports: Counter[int] = Counter()
+    destination_ports: Counter[int] = Counter()
+    conversations: Counter[tuple[str, str, str]] = Counter()
+
+    tcp_probes: list[TCPProbe] = []
+    udp_probes: list[UDPProbe] = []
+    icmp_packets: list[ICMPPacket] = []
+    packet_count = 0
 
     try:
         with warnings.catch_warnings():
@@ -50,15 +140,14 @@ def load_capture(file_path: str | Path) -> CaptureData:
                 category=ExtractionWarning,
             )
 
-            # Reject PCAP records whose declared captured length
-            # exceeds the bytes actually available in the file.
+            # Reject PCAP records whose declared captured length exceeds
+            # the bytes actually available in the file.
             warnings.filterwarnings(
                 "error",
                 message=r"^PCAP: \[Frame \d+\] captured length \d+ runs past the data",
                 category=ProtocolWarning,
             )
 
-            # Reject invalid PCAPNG packet lengths.
             warnings.filterwarnings(
                 "error",
                 message=r"^packet length < 0:",
@@ -79,11 +168,160 @@ def load_capture(file_path: str | Path) -> CaptureData:
                 category=ProtocolWarning,
             )
 
-            extraction = extract(
+            with extract(
                 str(path.resolve()),
-                store=True,
+                auto=False,
+                store=False,
                 verbose=False,
-            )
+            ) as extraction:
+                for frame in extraction:
+                    packet_count += 1
+                    aliases = frame.protochain.aliases
+                    protocol_counts.update(aliases)
+
+                    if "IPv4" in aliases:
+                        ip_info = frame["IP"].info
+                    elif "IPv6" in aliases:
+                        ip_info = frame["IPv6"].info
+                    else:
+                        continue
+
+                    src_ip = str(ip_info.src)
+                    dst_ip = str(ip_info.dst)
+                    source_ips[src_ip] += 1
+                    destination_ips[dst_ip] += 1
+
+                    transport = next(
+                        (name for name in ("TCP", "UDP") if name in aliases),
+                        None,
+                    )
+
+                    src_port = None
+                    dst_port = None
+
+                    if transport is not None:
+                        transport_info = frame[transport].info
+                        src_port = int(transport_info.srcport.port)
+                        dst_port = int(transport_info.dstport.port)
+                        source_ports[src_port] += 1
+                        destination_ports[dst_port] += 1
+
+                        timestamp = _packet_timestamp(frame)
+                        if transport == "TCP":
+                            flags = transport_info.flags
+                            if (
+                                flags.syn
+                                and not flags.ack
+                                and not flags.fin
+                                and not flags.rst
+                            ):
+                                if timestamp is None:
+                                    raise ValueError(
+                                        "Packet timestamp is unavailable"
+                                    )
+                                timestamp_value, packet_time = timestamp
+                                tcp_probes.append(
+                                    TCPProbe(
+                                        source_ip=src_ip,
+                                        destination_ip=dst_ip,
+                                        destination_port=dst_port,
+                                        timestamp=timestamp_value,
+                                        packet_time=packet_time,
+                                    )
+                                )
+                        elif transport == "UDP":
+                            if timestamp is None:
+                                raise ValueError(
+                                    "Packet timestamp is unavailable"
+                                )
+                            timestamp_value, packet_time = timestamp
+                            udp_probes.append(
+                                UDPProbe(
+                                    source_ip=src_ip,
+                                    destination_ip=dst_ip,
+                                    source_port=src_port,
+                                    destination_port=dst_port,
+                                    timestamp=timestamp_value,
+                                    packet_time=packet_time,
+                                )
+                            )
+
+                    endpoint_a = src_ip
+                    endpoint_b = dst_ip
+
+                    if src_port is not None:
+                        if ":" in src_ip:
+                            endpoint_a = f"[{src_ip}]:{src_port}"
+                        else:
+                            endpoint_a = f"{src_ip}:{src_port}"
+
+                    if dst_port is not None:
+                        if ":" in dst_ip:
+                            endpoint_b = f"[{dst_ip}]:{dst_port}"
+                        else:
+                            endpoint_b = f"{dst_ip}:{dst_port}"
+
+                    endpoint_a, endpoint_b = sorted((endpoint_a, endpoint_b))
+
+                    if transport is not None:
+                        conversation_protocol = transport
+                    else:
+                        ip_layer = "IPv4" if "IPv4" in aliases else "IPv6"
+                        ip_index = aliases.index(ip_layer)
+                        decoded_protocols = aliases[ip_index + 1:]
+                        conversation_protocol = (
+                            decoded_protocols[0] if decoded_protocols else "IP"
+                        )
+
+                    conversations[
+                        (conversation_protocol, endpoint_a, endpoint_b)
+                    ] += 1
+
+                    icmp_layer = None
+                    expected_icmp_type = None
+
+                    if "ICMPv4" in aliases:
+                        icmp_layer = "ICMPv4"
+                        expected_icmp_type = 3
+                        icmp_protocol = "ICMPv4"
+                    elif "ICMP" in aliases:
+                        icmp_layer = "ICMP"
+                        expected_icmp_type = 3
+                        icmp_protocol = "ICMPv4"
+                    elif "ICMPv6" in aliases:
+                        icmp_layer = "ICMPv6"
+                        expected_icmp_type = 1
+                        icmp_protocol = "ICMPv6"
+
+                    if icmp_layer is not None:
+                        icmp_info = frame[icmp_layer].info
+                        icmp_type = _numeric_protocol_field(icmp_info.type)
+                        icmp_code = _numeric_protocol_field(icmp_info.code)
+                        quoted_data = getattr(icmp_info, "data", None)
+
+                        if (
+                            icmp_type == expected_icmp_type
+                            and icmp_code is not None
+                            and isinstance(
+                                quoted_data,
+                                (bytes, bytearray, memoryview),
+                            )
+                        ):
+                            timestamp = _packet_timestamp(frame)
+                            if timestamp is not None:
+                                timestamp_value, packet_time = timestamp
+                                icmp_packets.append(
+                                    ICMPPacket(
+                                        protocol=icmp_protocol,
+                                        icmp_type=icmp_type,
+                                        icmp_code=icmp_code,
+                                        responder_ip=src_ip,
+                                        destination_ip=dst_ip,
+                                        data=bytes(quoted_data),
+                                        timestamp=timestamp_value,
+                                        packet_time=packet_time,
+                                    )
+                                )
 
     except Exception as exc:
         raise CaptureReadError(
@@ -92,5 +330,14 @@ def load_capture(file_path: str | Path) -> CaptureData:
 
     return CaptureData(
         path=path.resolve(),
-        extraction=extraction,
+        packet_count=packet_count,
+        protocol_counts=dict(protocol_counts),
+        source_ips=dict(source_ips),
+        destination_ips=dict(destination_ips),
+        source_ports=dict(source_ports),
+        destination_ports=dict(destination_ports),
+        conversations=dict(conversations),
+        tcp_probes=tuple(tcp_probes),
+        udp_probes=tuple(udp_probes),
+        icmp_packets=tuple(icmp_packets),
     )

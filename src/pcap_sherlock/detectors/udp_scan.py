@@ -8,6 +8,7 @@ from pcap_sherlock.capture import CaptureData
 from pcap_sherlock.detectors.common import (
     CorrelatedUDPICMPResponse,
     UDPICMPResponse,
+    UDPProbe,
     correlate_udp_icmp_responses,
     find_best_scan_window,
     iter_udp_probes,
@@ -27,6 +28,29 @@ class UDPPortScanFinding:
     last_seen: str
     duration_seconds: float
     icmp_responses: tuple[UDPICMPResponse, ...] = ()
+
+
+@dataclass(frozen=True)
+class UDPScanContext:
+    """Shared UDP probes and their ICMP correlations for one capture."""
+
+    udp_probes: tuple[UDPProbe, ...]
+    icmp_correlations: tuple[CorrelatedUDPICMPResponse, ...]
+
+
+def build_udp_scan_context(capture: CaptureData) -> UDPScanContext:
+    """Extract UDP probes and correlate ICMP responses once."""
+
+    probes = tuple(iter_udp_probes(capture))
+    correlations = (
+        correlate_udp_icmp_responses(capture, list(probes))
+        if probes
+        else ()
+    )
+    return UDPScanContext(
+        udp_probes=probes,
+        icmp_correlations=correlations,
+    )
 
 
 def _responses_for_scan_window(
@@ -86,6 +110,8 @@ def detect_udp_port_scans(
     capture: CaptureData,
     min_unique_ports: int = 10,
     window_seconds: float = 10.0,
+    *,
+    context: UDPScanContext | None = None,
 ) -> tuple[UDPPortScanFinding, ...]:
     """Detect sources probing many UDP ports on one destination.
 
@@ -105,8 +131,9 @@ def detect_udp_port_scans(
         list[tuple[Decimal, int, str]],
     ] = {}
 
-    udp_probes = list(iter_udp_probes(capture))
-    icmp_correlations = correlate_udp_icmp_responses(capture, udp_probes)
+    scan_context = context or build_udp_scan_context(capture)
+    udp_probes = scan_context.udp_probes
+    icmp_correlations = scan_context.icmp_correlations
 
     for probe in udp_probes:
         key = (probe.source_ip, probe.destination_ip)
@@ -175,6 +202,8 @@ def detect_udp_horizontal_port_scans(
     capture: CaptureData,
     min_unique_hosts: int = 10,
     window_seconds: float = 10.0,
+    *,
+    context: UDPScanContext | None = None,
 ) -> tuple[HorizontalUDPPortScanFinding, ...]:
     """Detect one source sending UDP to the same port on many hosts.
 
@@ -193,8 +222,9 @@ def detect_udp_horizontal_port_scans(
         list[tuple[Decimal, str, str]],
     ] = {}
 
-    udp_probes = list(iter_udp_probes(capture))
-    icmp_correlations = correlate_udp_icmp_responses(capture, udp_probes)
+    scan_context = context or build_udp_scan_context(capture)
+    udp_probes = scan_context.udp_probes
+    icmp_correlations = scan_context.icmp_correlations
 
     for probe in udp_probes:
         key = (probe.source_ip, probe.destination_port)

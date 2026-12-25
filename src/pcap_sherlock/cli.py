@@ -10,6 +10,7 @@ from pcap_sherlock.detectors.port_scan import (
     detect_tcp_port_scans,
 )
 from pcap_sherlock.detectors.udp_scan import (
+    build_udp_scan_context,
     detect_udp_horizontal_port_scans,
     detect_udp_port_scans,
 )
@@ -87,8 +88,12 @@ def main() -> None:
 
         vertical_findings = detect_tcp_port_scans(capture)
         horizontal_findings = detect_tcp_horizontal_port_scans(capture)
-        udp_findings = detect_udp_port_scans(capture)
-        horizontal_udp_findings = detect_udp_horizontal_port_scans(capture)
+        udp_context = build_udp_scan_context(capture)
+        udp_findings = detect_udp_port_scans(capture, context=udp_context)
+        horizontal_udp_findings = detect_udp_horizontal_port_scans(
+            capture,
+            context=udp_context,
+        )
 
         report_path = None
 

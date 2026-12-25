@@ -15,7 +15,7 @@ It provides a command-line interface for analyzing captured network traffic, det
 - Identify decoded protocol layers.
 - Analyze source and destination IP addresses.
 - Analyze TCP and UDP source and destination ports.
-- Group network conversations by endpoints and transport protocol.
+- Group network conversations by endpoints and decoded protocol.
 - Support IPv4 and IPv6 address analysis.
 
 ### Security Detection
@@ -39,7 +39,7 @@ Detection considers:
 - Source IP address.
 - Destination TCP port.
 - Number of unique destination hosts.
-- TCP packets with SYN set and ACK unset.
+- Initial TCP SYN packets (SYN set; ACK, FIN, and RST unset).
 - Detection time window.
 
 **3. Vertical UDP Port-Scan Detection**
@@ -73,6 +73,8 @@ All findings represent potentially suspicious behavior, not confirmed malicious 
 - Protocol and network statistics.
 - Security findings with supporting evidence.
 - Capture filename and packet count.
+- Protection against accidentally overwriting the original capture when saving JSON reports.
+- Detection of output paths referring to the input capture through symbolic links and hard links.
 
 ## Technology Stack
 

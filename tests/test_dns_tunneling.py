@@ -226,7 +226,7 @@ def test_respects_detection_window(tmp_path):
     ) == ()
 
 
-def test_groups_findings_by_client_and_domain_suffix(tmp_path):
+def test_groups_findings_by_client_and_registrable_domain(tmp_path):
     packets = tunnel_queries()
     packets.extend(
         build_dns_frame(
@@ -247,9 +247,63 @@ def test_groups_findings_by_client_and_domain_suffix(tmp_path):
         for item in findings
     } == {
         ("192.0.2.10", "example.com"),
-        ("192.0.2.11", "other.example.net"),
+        ("192.0.2.11", "example.net"),
     }
 
+
+def test_groups_changing_subdomain_depth_under_registrable_domain(tmp_path):
+    packets = [
+        build_dns_frame(
+            f"{encoded_label(index)}.node-{index}.region.example.com",
+            index * 100_000,
+            packet_id=index + 1,
+        )
+        for index in range(8)
+    ]
+    capture = load_capture(write_capture(tmp_path, packets))
+
+    findings = detect_dns_tunneling(capture)
+
+    assert len(findings) == 1
+    assert findings[0].domain_suffix == "example.com"
+    assert findings[0].unique_label_count == 8
+
+
+def test_uses_public_suffix_list_for_multilabel_suffixes(tmp_path):
+    packets = [
+        build_dns_frame(
+            f"{encoded_label(index)}.tenant.example.co.uk",
+            index * 100_000,
+            packet_id=index + 1,
+        )
+        for index in range(8)
+    ]
+    capture = load_capture(write_capture(tmp_path, packets))
+
+    findings = detect_dns_tunneling(capture)
+
+    assert len(findings) == 1
+    assert findings[0].domain_suffix == "example.co.uk"
+
+
+def test_does_not_merge_distinct_private_suffix_tenants(tmp_path):
+    packets = []
+    for tenant_index, tenant in enumerate(("alpha", "beta")):
+        for label_index in range(4):
+            index = tenant_index * 4 + label_index
+            packets.append(
+                build_dns_frame(
+                    f"{encoded_label(index)}.{tenant}.github.io",
+                    index * 100_000,
+                    packet_id=index + 1,
+                )
+            )
+
+    capture = load_capture(write_capture(tmp_path, packets))
+
+    # github.io is a private PSL suffix. Its individual tenants must stay
+    # separate rather than being merged into a single github.io group.
+    assert detect_dns_tunneling(capture) == ()
 
 def test_cli_prints_and_serializes_dns_finding(
     monkeypatch, capsys, tmp_path

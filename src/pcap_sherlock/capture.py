@@ -6,7 +6,11 @@ from pathlib import Path
 from typing import Any
 
 from pcapkit import extract
-from pcapkit.utilities.warnings import ExtractionWarning
+from pcapkit.utilities.warnings import (
+    ExtractionWarning,
+    ProtocolWarning,
+    SchemaWarning,
+)
 
 
 class CaptureReadError(Exception):
@@ -39,10 +43,40 @@ def load_capture(file_path: str | Path) -> CaptureData:
 
     try:
         with warnings.catch_warnings():
+            # Normal end-of-file is expected after the final packet.
             warnings.filterwarnings(
                 "ignore",
                 message="^EOF reached$",
                 category=ExtractionWarning,
+            )
+
+            # Reject PCAP records whose declared captured length
+            # exceeds the bytes actually available in the file.
+            warnings.filterwarnings(
+                "error",
+                message=r"^PCAP: \[Frame \d+\] captured length \d+ runs past the data",
+                category=ProtocolWarning,
+            )
+
+            # Reject invalid PCAPNG packet lengths.
+            warnings.filterwarnings(
+                "error",
+                message=r"^packet length < 0:",
+                category=SchemaWarning,
+            )
+
+            # Reject malformed or truncated PCAPNG blocks.
+            warnings.filterwarnings(
+                "error",
+                message=(
+                    r"^PCAP-NG: \[Block \d+\].*(?:"
+                    r"block length mismatch:|"
+                    r"captured length .* runs past the block|"
+                    r"block length .* exceeds .* left in the file; block truncated|"
+                    r"block truncated; kept as captured"
+                    r")"
+                ),
+                category=ProtocolWarning,
             )
 
             extraction = extract(

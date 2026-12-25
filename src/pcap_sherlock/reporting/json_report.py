@@ -92,8 +92,28 @@ def write_json_report(
     """Write the analysis results to a JSON file."""
 
     path = Path(output_path).expanduser()
+    capture_path = Path(stats.capture_path).expanduser()
 
     try:
+        # Prevent overwriting the original capture file.
+        if path.resolve() == capture_path.resolve():
+            raise ReportWriteError(
+                f"JSON report path '{path}' must not overwrite "
+                "the input capture"
+            )
+
+        # Also detect different paths referring to the same file
+        # through hard links.
+        if (
+            path.exists()
+            and capture_path.exists()
+            and path.samefile(capture_path)
+        ):
+            raise ReportWriteError(
+                f"JSON report path '{path}' must not overwrite "
+                "the input capture"
+            )
+
         path.parent.mkdir(parents=True, exist_ok=True)
 
         report = build_json_report(

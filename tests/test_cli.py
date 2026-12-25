@@ -89,3 +89,32 @@ def test_cli_writes_json_report(monkeypatch, capsys, tmp_path, option):
 
     assert report["tool"]["name"] == "PCAP-Sherlock"
     assert report["capture"]["packet_count"] == 1
+
+def test_cli_does_not_overwrite_input_capture(
+    monkeypatch, capsys, tmp_path
+):
+    capture_path = tmp_path / "original.pcap"
+
+    original_content = SAMPLE_CAPTURE.read_bytes()
+    capture_path.write_bytes(original_content)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "pcap-sherlock",
+            str(capture_path),
+            "--json-report",
+            str(capture_path),
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        main()
+
+    assert exc.value.code == 2
+
+    error = capsys.readouterr().err
+    assert "must not overwrite" in error
+
+    assert capture_path.read_bytes() == original_content

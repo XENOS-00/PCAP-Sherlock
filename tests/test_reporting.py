@@ -1,4 +1,5 @@
 """Tests for JSON report generation."""
+from dataclasses import replace
 
 import json
 
@@ -208,3 +209,59 @@ def test_json_report_includes_udp_port_scan_findings(sample_stats, tmp_path):
     assert item["destination_ports"] == list(range(20, 30))
     assert item["udp_packet_count"] == 10
     assert item["duration_seconds"] == 0.9
+
+def test_write_json_report_does_not_overwrite_capture(
+    sample_stats, tmp_path
+):
+    capture_path = tmp_path / "original.pcap"
+    original_content = b"original PCAP capture data"
+
+    capture_path.write_bytes(original_content)
+
+    stats = replace(
+        sample_stats,
+        capture_path=str(capture_path),
+    )
+
+    with pytest.raises(
+        ReportWriteError,
+        match="must not overwrite",
+    ):
+        write_json_report(stats, capture_path)
+
+    assert capture_path.read_bytes() == original_content
+
+def test_write_json_report_does_not_overwrite_capture_through_symlink(
+    sample_stats, tmp_path
+):
+    capture_path = tmp_path / "original.pcap"
+    original_content = b"original PCAP capture data"
+    capture_path.write_bytes(original_content)
+
+    report_link = tmp_path / "report.json"
+    report_link.symlink_to(capture_path)
+
+    stats = replace(sample_stats, capture_path=str(capture_path))
+
+    with pytest.raises(ReportWriteError, match="must not overwrite"):
+        write_json_report(stats, report_link)
+
+    assert capture_path.read_bytes() == original_content
+
+
+def test_write_json_report_does_not_overwrite_capture_through_hardlink(
+    sample_stats, tmp_path
+):
+    capture_path = tmp_path / "original.pcap"
+    original_content = b"original PCAP capture data"
+    capture_path.write_bytes(original_content)
+
+    report_link = tmp_path / "report.json"
+    report_link.hardlink_to(capture_path)
+
+    stats = replace(sample_stats, capture_path=str(capture_path))
+
+    with pytest.raises(ReportWriteError, match="must not overwrite"):
+        write_json_report(stats, report_link)
+
+    assert capture_path.read_bytes() == original_content

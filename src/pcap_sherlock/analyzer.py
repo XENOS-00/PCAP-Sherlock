@@ -108,7 +108,17 @@ def analyze_capture(capture: CaptureData) -> TrafficStatistics:
 
         endpoint_a, endpoint_b = sorted((endpoint_a, endpoint_b))
 
-        conversation_protocol = transport or "IP"
+        if transport:
+            conversation_protocol = transport
+        else:
+            ip_layer = "IPv4" if "IPv4" in aliases else "IPv6"
+            ip_index = aliases.index(ip_layer)
+
+            decoded_protocols = aliases[ip_index + 1:]
+
+            conversation_protocol = (
+                decoded_protocols[0] if decoded_protocols else "IP"
+            )
 
         conversations[
             (conversation_protocol, endpoint_a, endpoint_b)

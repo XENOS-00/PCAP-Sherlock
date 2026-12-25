@@ -111,7 +111,7 @@ def main() -> None:
     print("\n--- SECURITY FINDINGS ---")
 
     if not vertical_findings and not horizontal_findings and not udp_findings:
-        print("No suspicious TCP or UDP scanning patterns detected.")
+        print("No supported TCP or UDP scan patterns detected.")
 
     finding_number = 1
 

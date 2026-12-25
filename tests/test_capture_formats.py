@@ -1,9 +1,12 @@
 """Tests for PCAP and PCAPNG capture compatibility."""
 
 import sys
+
 from pathlib import Path
 
-from pcap_sherlock.capture import load_capture
+import pytest
+
+from pcap_sherlock.capture import CaptureReadError, load_capture
 from pcap_sherlock.analyzer import analyze_capture
 from pcap_sherlock.cli import main
 
@@ -154,3 +157,12 @@ def test_cli_detects_horizontal_scan_in_pcapng(
     assert finding["type"] == "tcp_syn_horizontal_port_scan"
     assert finding["destination_port"] == 22
     assert len(finding["destination_ips"]) == 10
+
+def test_truncated_pcapng_raises_capture_read_error(tmp_path):
+    original_data = PCAPNG_SAMPLE.read_bytes()
+
+    truncated_capture = tmp_path / "truncated.pcapng"
+    truncated_capture.write_bytes(original_data[:-8])
+
+    with pytest.raises(CaptureReadError):
+        load_capture(truncated_capture)

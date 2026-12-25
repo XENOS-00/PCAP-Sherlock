@@ -21,6 +21,39 @@ from pcap_sherlock.reporting.json_report import (
 )
 
 
+_DNS_QUERY_TYPE_NAMES = {
+    1: "A",
+    2: "NS",
+    5: "CNAME",
+    6: "SOA",
+    10: "NULL (experimental)",
+    12: "PTR",
+    15: "MX",
+    16: "TXT",
+    28: "AAAA",
+    33: "SRV",
+    41: "OPT",
+    43: "DS",
+    46: "RRSIG",
+    47: "NSEC",
+    48: "DNSKEY",
+    50: "NSEC3",
+    51: "NSEC3PARAM",
+    52: "TLSA",
+    64: "SVCB",
+    65: "HTTPS",
+    255: "ANY",
+}
+
+
+def _format_dns_query_types(query_types: tuple[int, ...]) -> str:
+    """Format DNS query types with known mnemonics and numeric codes."""
+
+    return ", ".join(
+        f"{_DNS_QUERY_TYPE_NAMES.get(value, f'TYPE{value}')} ({value})"
+        for value in query_types
+    )
+
 def _format_udp_endpoint(address: str, port: int) -> str:
     """Format an IPv4 or IPv6 UDP endpoint."""
 
@@ -244,14 +277,14 @@ def main() -> None:
             "Potential DNS tunnelling-like activity"
         )
         print(f"  Source IP:             {finding.source_ip}")
-        print(f"  Domain suffix:         {finding.domain_suffix}")
+        print(f"  Registrable domain:    {finding.registrable_domain}")
         print(f"  Unique long labels:    {finding.unique_label_count}")
         print(f"  DNS queries:           {finding.query_count}")
         print(f"  Duration:              {finding.duration_seconds:.3f} seconds")
         print(f"  Average label entropy: {finding.average_label_entropy:.3f} bits/character")
         print(f"  Maximum label length:  {finding.max_label_length}")
         print(f"  Resolver IPs:          {', '.join(finding.resolver_ips)}")
-        print(f"  Query types:           {', '.join(map(str, finding.query_types))}")
+        print(f"  Query types:           {_format_dns_query_types(finding.query_types)}")
         print(f"  First seen:            {finding.first_seen}")
         print(f"  Last seen:             {finding.last_seen}")
         print("  Sample queries:")

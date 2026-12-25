@@ -19,6 +19,37 @@ from pcap_sherlock.reporting.json_report import (
 )
 
 
+def _format_udp_endpoint(address: str, port: int) -> str:
+    """Format an IPv4 or IPv6 UDP endpoint."""
+
+    if ":" in address:
+        return f"[{address}]:{port}"
+    return f"{address}:{port}"
+
+
+def _print_icmp_response_evidence(responses) -> None:
+    """Print ICMP response evidence attached to a UDP finding."""
+
+    if not responses:
+        print("  ICMP evidence: No correlated Destination Unreachable response.")
+        return
+
+    print("  ICMP response evidence:")
+    for response in responses:
+        print(
+            f"    {response.protocol} type {response.icmp_type}, "
+            f"code {response.icmp_code}: {response.description}"
+        )
+        print(f"      Responder: {response.responder_ip}")
+        print(
+            "      Quoted UDP: "
+            f"{_format_udp_endpoint(response.quoted_source_ip, response.quoted_source_port)}"
+            " -> "
+            f"{_format_udp_endpoint(response.quoted_destination_ip, response.quoted_destination_port)}"
+        )
+        print(f"      Response time: {response.response_time}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="pcap-sherlock",
@@ -143,6 +174,7 @@ def main() -> None:
             "  Destination ports: "
             + ", ".join(map(str, finding.destination_ports))
         )
+        _print_icmp_response_evidence(finding.icmp_responses)
         finding_number += 1
 
     for finding in horizontal_findings:
@@ -161,6 +193,7 @@ def main() -> None:
             "  Destination IPs: "
             + ", ".join(finding.destination_ips)
         )
+        _print_icmp_response_evidence(finding.icmp_responses)
         finding_number += 1
 
     for finding in udp_findings:

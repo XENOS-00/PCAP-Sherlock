@@ -68,6 +68,8 @@ Detection considers:
 
 UDP scan findings are heuristic because UDP has no TCP-style handshake. They are indicators for investigation, not confirmation of malicious activity.
 
+When a captured ICMPv4 or ICMPv6 Destination Unreachable message quotes a UDP packet from a detected scan window, PCAP-Sherlock attaches it as supporting evidence. Matching uses both quoted IP addresses and UDP ports; the response must arrive within 10 seconds of the matching probe.
+
 **Default detection configuration**
 
 | Detector | Minimum unique items | Detection window |
@@ -86,7 +88,7 @@ All findings represent potentially suspicious behavior, not confirmed malicious 
 - Human-readable terminal output.
 - Structured JSON reports.
 - Protocol and network statistics.
-- Security findings with supporting evidence.
+- Security findings with supporting evidence, including correlated ICMP responses for UDP scans.
 - Capture filename and packet count.
 - Protection against accidentally overwriting the original capture when saving JSON reports.
 - Detection of output paths referring to the input capture through symbolic links and hard links.
@@ -377,7 +379,7 @@ Current limitations include:
 
 - PCAP and PCAPNG parsing and detection have been validated using synthetic captures. Broader testing against diverse real-world captures remains necessary.
 - TCP scan detection currently covers vertical and horizontal initial SYN patterns only.
-- UDP scan detection is heuristic and does not yet correlate ICMP destination-unreachable responses.
+- ICMP correlation is limited to Destination Unreachable messages with a matching quoted UDP four-tuple and a response delay of up to 10 seconds. NAT address/port translation is not handled; malformed or truncated quotations are ignored.
 - Scan detection does not establish whether a destination port is open, closed, or filtered.
 - IPv6 scan detection has dedicated synthetic tests, but broader validation against diverse real-world captures remains necessary.
 - No TCP stream reconstruction.
@@ -391,7 +393,7 @@ Current limitations include:
 Planned improvements include:
 
 - Broader testing with diverse real-world PCAP and PCAPNG captures.
-- ICMP response correlation for UDP scanning evidence.
+
 - More comprehensive IPv6 testing.
 - DNS anomaly detection.
 - Repeated-connection and beaconing detection.

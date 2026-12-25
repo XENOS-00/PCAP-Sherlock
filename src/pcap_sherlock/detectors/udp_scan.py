@@ -1,10 +1,14 @@
 """Detect potential UDP port scans."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 
 from pcap_sherlock.capture import CaptureData
 from pcap_sherlock.detectors.common import (
+    CorrelatedUDPICMPResponse,
+    UDPICMPResponse,
+    correlate_udp_icmp_responses,
     find_best_scan_window,
     iter_udp_probes,
     validate_scan_parameters,
@@ -22,6 +26,60 @@ class UDPPortScanFinding:
     first_seen: str
     last_seen: str
     duration_seconds: float
+    icmp_responses: tuple[UDPICMPResponse, ...] = ()
+
+
+def _responses_for_scan_window(
+    correlations: tuple[CorrelatedUDPICMPResponse, ...],
+    source_ip: str,
+    first_seen: str,
+    last_seen: str,
+    destination_ip: str | None = None,
+    destination_ports: tuple[int, ...] | None = None,
+    destination_port: int | None = None,
+    destination_ips: tuple[str, ...] | None = None,
+) -> tuple[UDPICMPResponse, ...]:
+    """Select response evidence for UDP probes included in one scan finding."""
+
+    window_start = datetime.fromisoformat(first_seen)
+    window_end = datetime.fromisoformat(last_seen)
+    destination_ip_set = set(destination_ips or ())
+    responses = []
+
+    for correlation in correlations:
+        probe = correlation.probe
+        probe_time = datetime.fromisoformat(probe.packet_time)
+
+        if (
+            probe.source_ip != source_ip
+            or not window_start <= probe_time <= window_end
+        ):
+            continue
+
+        if destination_ip is not None and probe.destination_ip != destination_ip:
+            continue
+
+        if (
+            destination_ports is not None
+            and probe.destination_port not in destination_ports
+        ):
+            continue
+
+        if (
+            destination_port is not None
+            and probe.destination_port != destination_port
+        ):
+            continue
+
+        if (
+            destination_ips is not None
+            and probe.destination_ip not in destination_ip_set
+        ):
+            continue
+
+        responses.append(correlation.response)
+
+    return tuple(dict.fromkeys(responses))
 
 
 def detect_udp_port_scans(
@@ -47,7 +105,10 @@ def detect_udp_port_scans(
         list[tuple[Decimal, int, str]],
     ] = {}
 
-    for probe in iter_udp_probes(capture):
+    udp_probes = list(iter_udp_probes(capture))
+    icmp_correlations = correlate_udp_icmp_responses(capture, udp_probes)
+
+    for probe in udp_probes:
         key = (probe.source_ip, probe.destination_ip)
 
         probes.setdefault(key, []).append(
@@ -81,6 +142,14 @@ def detect_udp_port_scans(
                 first_seen=first_seen,
                 last_seen=last_seen,
                 duration_seconds=duration,
+                icmp_responses=_responses_for_scan_window(
+                    icmp_correlations,
+                    source_ip,
+                    first_seen,
+                    last_seen,
+                    destination_ip=destination_ip,
+                    destination_ports=ports,
+                ),
             )
         )
 
@@ -150,6 +219,14 @@ def detect_udp_horizontal_port_scans(
                 first_seen=first_seen,
                 last_seen=last_seen,
                 duration_seconds=duration,
+                icmp_responses=_responses_for_scan_window(
+                    icmp_correlations,
+                    source_ip,
+                    first_seen,
+                    last_seen,
+                    destination_port=destination_port,
+                    destination_ips=hosts,
+                ),
             )
         )
 

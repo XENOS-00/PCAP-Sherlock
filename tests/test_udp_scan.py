@@ -930,3 +930,367 @@ def test_horizontal_udp_scan_uses_shortest_window_for_same_hosts(
     assert len(findings[0].destination_ips) == 10
     assert findings[0].udp_packet_count == 10
     assert findings[0].duration_seconds == pytest.approx(0.9)
+
+
+
+def build_ipv4_icmp_unreachable_frame(
+    quoted_udp_frame,
+    source_ip="192.0.2.1",
+    destination_ip="192.0.2.10",
+    code=3,
+):
+    """Build an IPv4 ICMP Destination Unreachable with a quoted UDP packet."""
+
+    quoted_ip_packet = quoted_udp_frame[14:]
+    icmp = struct.pack("!BBH4s", 3, code, 0, b"\x00" * 4)
+    icmp += quoted_ip_packet
+
+    ip_header = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45,
+        0,
+        20 + len(icmp),
+        500,
+        0,
+        64,
+        1,
+        0,
+        socket.inet_aton(source_ip),
+        socket.inet_aton(destination_ip),
+    )
+    ethernet = bytes.fromhex("00112233445566778899aabb0800")
+    return ethernet + ip_header + icmp
+
+
+def build_ipv6_icmp_unreachable_frame(
+    quoted_udp_frame,
+    source_ip="2001:db8::ff",
+    destination_ip="2001:db8::10",
+    code=4,
+):
+    """Build an IPv6 ICMPv6 Destination Unreachable with a UDP quotation."""
+
+    quoted_ip_packet = quoted_udp_frame[14:]
+    icmp = struct.pack("!BBH4s", 1, code, 0, b"\x00" * 4)
+    icmp += quoted_ip_packet
+
+    ipv6_header = struct.pack(
+        "!IHBB16s16s",
+        6 << 28,
+        len(icmp),
+        58,
+        64,
+        socket.inet_pton(socket.AF_INET6, source_ip),
+        socket.inet_pton(socket.AF_INET6, destination_ip),
+    )
+    ethernet = bytes.fromhex("00112233445566778899aabb86dd")
+    return ethernet + ipv6_header + icmp
+
+
+def create_capture_from_frames(tmp_path, timestamped_frames, filename):
+    """Create a PCAP file from timestamped Ethernet frames."""
+
+    global_header = struct.pack(
+        "<IHHIIII",
+        0xA1B2C3D4,
+        2,
+        4,
+        0,
+        0,
+        65535,
+        1,
+    )
+    records = []
+
+    for timestamp_us, packet in timestamped_frames:
+        seconds, microseconds = divmod(timestamp_us, 1_000_000)
+        packet_header = struct.pack(
+            "<IIII",
+            1700000000 + seconds,
+            microseconds,
+            len(packet),
+            len(packet),
+        )
+        records.append(packet_header + packet)
+
+    path = tmp_path / filename
+    path.write_bytes(global_header + b"".join(records))
+    return path
+
+
+def test_udp_probe_exposes_source_port_for_icmp_correlation(tmp_path):
+    from pcap_sherlock.detectors.common import iter_udp_probes
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, [udp_probe(53, 100_000)])
+    )
+    probe = next(iter_udp_probes(capture))
+
+    assert probe.source_port == 53000
+    assert probe.destination_port == 53
+
+
+def test_correlates_ipv4_port_unreachable_with_udp_scan(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packet_specs = [
+        udp_probe(20 + index, index * 100_000)
+        for index in range(10)
+    ]
+    udp_frames = [
+        build_udp_packet(*spec[:4], packet_id=index + 1)
+        for index, spec in enumerate(packet_specs)
+    ]
+    timestamped_frames = [
+        (spec[4], frame)
+        for spec, frame in zip(packet_specs, udp_frames)
+    ]
+    timestamped_frames.append(
+        (1_500_000, build_ipv4_icmp_unreachable_frame(udp_frames[0], code=3))
+    )
+
+    capture = load_capture(
+        create_capture_from_frames(
+            tmp_path,
+            timestamped_frames,
+            "udp-with-icmpv4.pcap",
+        )
+    )
+    findings = detect_udp_port_scans(capture)
+
+    assert len(findings) == 1
+    assert len(findings[0].icmp_responses) == 1
+    response = findings[0].icmp_responses[0]
+    assert response.protocol == "ICMPv4"
+    assert response.icmp_type == 3
+    assert response.icmp_code == 3
+    assert response.description == "Port unreachable"
+    assert response.responder_ip == "192.0.2.1"
+    assert response.quoted_source_port == 53000
+    assert response.quoted_destination_port == 20
+
+
+def test_correlates_ipv4_network_unreachable(tmp_path):
+    from pcap_sherlock.detectors.common import (
+        correlate_udp_icmp_responses,
+        iter_udp_probes,
+    )
+
+    udp_frame = build_udp_packet(
+        "192.0.2.10", "192.0.2.50", 53000, 53, 1
+    )
+    icmp_frame = build_ipv4_icmp_unreachable_frame(
+        udp_frame,
+        source_ip="192.0.2.1",
+        destination_ip="192.0.2.10",
+        code=0,
+    )
+    capture = load_capture(
+        create_capture_from_frames(
+            tmp_path,
+            [(100_000, udp_frame), (200_000, icmp_frame)],
+            "network-unreachable.pcap",
+        )
+    )
+    correlations = correlate_udp_icmp_responses(
+        capture,
+        list(iter_udp_probes(capture)),
+    )
+
+    assert len(correlations) == 1
+    assert correlations[0].response.description == "Network unreachable"
+
+
+def test_ignores_icmp_response_with_mismatched_quoted_flow(tmp_path):
+    from pcap_sherlock.detectors.common import (
+        correlate_udp_icmp_responses,
+        iter_udp_probes,
+    )
+
+    udp_frame = build_udp_packet(
+        "192.0.2.10", "192.0.2.50", 53000, 53, 1
+    )
+    different_destination = build_udp_packet(
+        "192.0.2.10", "192.0.2.51", 53000, 53, 2
+    )
+    icmp_frame = build_ipv4_icmp_unreachable_frame(different_destination)
+    capture = load_capture(
+        create_capture_from_frames(
+            tmp_path,
+            [(100_000, udp_frame), (200_000, icmp_frame)],
+            "mismatched-icmp-quotation.pcap",
+        )
+    )
+
+    correlations = correlate_udp_icmp_responses(
+        capture,
+        list(iter_udp_probes(capture)),
+    )
+    assert correlations == ()
+
+
+def test_ignores_icmp_response_received_more_than_ten_seconds_later(tmp_path):
+    from pcap_sherlock.detectors.common import (
+        correlate_udp_icmp_responses,
+        iter_udp_probes,
+    )
+
+    udp_frame = build_udp_packet(
+        "192.0.2.10", "192.0.2.50", 53000, 53, 1
+    )
+    icmp_frame = build_ipv4_icmp_unreachable_frame(udp_frame)
+    capture = load_capture(
+        create_capture_from_frames(
+            tmp_path,
+            [(100_000, udp_frame), (11_000_000, icmp_frame)],
+            "late-icmp-response.pcap",
+        )
+    )
+    correlations = correlate_udp_icmp_responses(
+        capture,
+        list(iter_udp_probes(capture)),
+    )
+    assert correlations == ()
+
+
+def test_correlates_ipv6_port_unreachable_with_udp_scan(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+
+    packet_specs = [
+        (
+            "2001:db8::10",
+            "2001:db8::50",
+            53000,
+            20 + index,
+            index * 100_000,
+        )
+        for index in range(10)
+    ]
+    udp_frames = [
+        build_ipv6_udp_packet(*spec[:4])
+        for spec in packet_specs
+    ]
+    timestamped_frames = [
+        (spec[4], frame)
+        for spec, frame in zip(packet_specs, udp_frames)
+    ]
+    timestamped_frames.append(
+        (
+            1_500_000,
+            build_ipv6_icmp_unreachable_frame(
+                udp_frames[0],
+                source_ip="2001:db8::ff",
+                destination_ip="2001:db8::10",
+                code=4,
+            ),
+        )
+    )
+
+    capture = load_capture(
+        create_capture_from_frames(
+            tmp_path,
+            timestamped_frames,
+            "udp-with-icmpv6.pcap",
+        )
+    )
+    findings = detect_udp_port_scans(capture)
+
+    assert len(findings) == 1
+    assert len(findings[0].icmp_responses) == 1
+    response = findings[0].icmp_responses[0]
+    assert response.protocol == "ICMPv6"
+    assert response.icmp_type == 1
+    assert response.icmp_code == 4
+    assert response.description == "Port unreachable"
+    assert response.responder_ip == "2001:db8::ff"
+
+
+def test_horizontal_udp_finding_includes_icmp_response_evidence(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    packet_specs = horizontal_udp_test_packets()
+    udp_frames = [
+        build_udp_packet(*spec[:4], packet_id=index + 1)
+        for index, spec in enumerate(packet_specs)
+    ]
+    timestamped_frames = [
+        (spec[4], frame)
+        for spec, frame in zip(packet_specs, udp_frames)
+    ]
+    timestamped_frames.append(
+        (
+            1_500_000,
+            build_ipv4_icmp_unreachable_frame(
+                udp_frames[0],
+                destination_ip="192.0.2.10",
+                code=3,
+            ),
+        )
+    )
+    capture = load_capture(
+        create_capture_from_frames(
+            tmp_path,
+            timestamped_frames,
+            "horizontal-udp-with-icmp.pcap",
+        )
+    )
+    findings = detect_udp_horizontal_port_scans(capture)
+
+    assert len(findings) == 1
+    assert len(findings[0].icmp_responses) == 1
+    assert findings[0].icmp_responses[0].description == "Port unreachable"
+
+
+def test_cli_renders_and_serializes_udp_icmp_evidence(
+    monkeypatch, capsys, tmp_path
+):
+    import json
+    import sys
+
+    from pcap_sherlock.cli import main
+
+    packet_specs = [
+        udp_probe(20 + index, index * 100_000)
+        for index in range(10)
+    ]
+    udp_frames = [
+        build_udp_packet(*spec[:4], packet_id=index + 1)
+        for index, spec in enumerate(packet_specs)
+    ]
+    timestamped_frames = [
+        (spec[4], frame)
+        for spec, frame in zip(packet_specs, udp_frames)
+    ]
+    timestamped_frames.append(
+        (1_500_000, build_ipv4_icmp_unreachable_frame(udp_frames[0], code=3))
+    )
+
+    capture_path = create_capture_from_frames(
+        tmp_path,
+        timestamped_frames,
+        "udp-icmp-cli.pcap",
+    )
+    report_path = tmp_path / "udp-icmp-report.json"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "pcap-sherlock",
+            str(capture_path),
+            "--json-report",
+            str(report_path),
+        ],
+    )
+    main()
+
+    output = capsys.readouterr().out
+    assert "ICMP response evidence:" in output
+    assert "ICMPv4 type 3, code 3: Port unreachable" in output
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    finding = report["findings"]["items"][0]
+    assert finding["icmp_responses"][0]["protocol"] == "ICMPv4"
+    assert finding["icmp_responses"][0]["description"] == "Port unreachable"

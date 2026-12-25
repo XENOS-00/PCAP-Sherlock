@@ -393,7 +393,6 @@ Current limitations include:
 Planned improvements include:
 
 - Broader testing with diverse real-world PCAP and PCAPNG captures.
-
 - More comprehensive IPv6 testing.
 - DNS anomaly detection.
 - Repeated-connection and beaconing detection.

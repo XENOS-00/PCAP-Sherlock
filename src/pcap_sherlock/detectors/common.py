@@ -318,6 +318,7 @@ def _parse_quoted_udp_flow(
             header_length < 20
             or len(packet) < header_length + 8
             or packet[9] != 17
+            or (int.from_bytes(packet[6:8], "big") & 0x1FFF) != 0
         ):
             return None
 

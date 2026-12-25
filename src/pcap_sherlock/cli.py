@@ -174,7 +174,6 @@ def main() -> None:
             "  Destination ports: "
             + ", ".join(map(str, finding.destination_ports))
         )
-        _print_icmp_response_evidence(finding.icmp_responses)
         finding_number += 1
 
     for finding in horizontal_findings:
@@ -193,7 +192,6 @@ def main() -> None:
             "  Destination IPs: "
             + ", ".join(finding.destination_ips)
         )
-        _print_icmp_response_evidence(finding.icmp_responses)
         finding_number += 1
 
     for finding in udp_findings:
@@ -209,6 +207,7 @@ def main() -> None:
             "  Destination ports: "
             + ", ".join(map(str, finding.destination_ports))
         )
+        _print_icmp_response_evidence(finding.icmp_responses)
         finding_number += 1
 
     for finding in horizontal_udp_findings:
@@ -227,6 +226,7 @@ def main() -> None:
             "  Destination IPs: "
             + ", ".join(finding.destination_ips)
         )
+        _print_icmp_response_evidence(finding.icmp_responses)
         finding_number += 1
 
     if (

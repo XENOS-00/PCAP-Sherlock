@@ -206,7 +206,6 @@ def load_capture(file_path: str | Path) -> CaptureData:
                         source_ports[src_port] += 1
                         destination_ports[dst_port] += 1
 
-                        timestamp = _packet_timestamp(frame)
                         if transport == "TCP":
                             flags = transport_info.flags
                             if (
@@ -215,6 +214,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                 and not flags.fin
                                 and not flags.rst
                             ):
+                                timestamp = _packet_timestamp(frame)
                                 if timestamp is None:
                                     raise ValueError(
                                         "Packet timestamp is unavailable"
@@ -230,6 +230,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                     )
                                 )
                         elif transport == "UDP":
+                            timestamp = _packet_timestamp(frame)
                             if timestamp is None:
                                 raise ValueError(
                                     "Packet timestamp is unavailable"

@@ -12,7 +12,7 @@ import pytest
 
 from pcap_sherlock.capture import load_capture
 from pcap_sherlock.detectors.dns_tunneling import detect_dns_tunneling
-from pcap_sherlock.cli import main
+from pcap_sherlock.cli import main, _format_dns_query_types
 
 
 def build_dns_frame(
@@ -165,7 +165,7 @@ def test_detects_burst_of_distinct_high_entropy_subdomains(tmp_path):
     assert len(findings) == 1
     finding = findings[0]
     assert finding.source_ip == "192.0.2.10"
-    assert finding.domain_suffix == "example.com"
+    assert finding.registrable_domain == "example.com"
     assert finding.unique_label_count == 8
     assert finding.query_count == 8
     assert finding.duration_seconds == pytest.approx(0.7)
@@ -243,7 +243,7 @@ def test_groups_findings_by_client_and_registrable_domain(tmp_path):
 
     assert len(findings) == 2
     assert {
-        (item.source_ip, item.domain_suffix)
+        (item.source_ip, item.registrable_domain)
         for item in findings
     } == {
         ("192.0.2.10", "example.com"),
@@ -265,7 +265,7 @@ def test_groups_changing_subdomain_depth_under_registrable_domain(tmp_path):
     findings = detect_dns_tunneling(capture)
 
     assert len(findings) == 1
-    assert findings[0].domain_suffix == "example.com"
+    assert findings[0].registrable_domain == "example.com"
     assert findings[0].unique_label_count == 8
 
 
@@ -283,7 +283,7 @@ def test_uses_public_suffix_list_for_multilabel_suffixes(tmp_path):
     findings = detect_dns_tunneling(capture)
 
     assert len(findings) == 1
-    assert findings[0].domain_suffix == "example.co.uk"
+    assert findings[0].registrable_domain == "example.co.uk"
 
 
 def test_does_not_merge_distinct_private_suffix_tenants(tmp_path):
@@ -304,6 +304,11 @@ def test_does_not_merge_distinct_private_suffix_tenants(tmp_path):
     # github.io is a private PSL suffix. Its individual tenants must stay
     # separate rather than being merged into a single github.io group.
     assert detect_dns_tunneling(capture) == ()
+
+def test_formats_dns_query_types_with_names_and_numeric_codes():
+    assert _format_dns_query_types((1, 10, 999)) == (
+        "A (1), NULL (experimental) (10), TYPE999 (999)"
+    )
 
 def test_cli_prints_and_serializes_dns_finding(
     monkeypatch, capsys, tmp_path
@@ -328,12 +333,15 @@ def test_cli_prints_and_serializes_dns_finding(
     assert "Potential DNS tunnelling-like activity" in output
     assert "Unique long labels:    8" in output
     assert "example.com" in output
+    assert "Query types:           A (1)" in output
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["findings"]["count"] == 1
     finding = report["findings"]["items"][0]
     assert finding["type"] == "dns_tunneling_heuristic"
     assert finding["source_ip"] == "192.0.2.10"
+    assert finding["registrable_domain"] == "example.com"
+    assert report["report_schema_version"] == "1.1"
     assert finding["unique_label_count"] == 8
     assert len(finding["sample_queries"]) == 5
 

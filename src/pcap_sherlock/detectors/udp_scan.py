@@ -168,6 +168,7 @@ class HorizontalUDPPortScanFinding:
     first_seen: str
     last_seen: str
     duration_seconds: float
+    icmp_responses: tuple[UDPICMPResponse, ...] = ()
 
 
 def detect_udp_horizontal_port_scans(

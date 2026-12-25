@@ -5,6 +5,8 @@ import json
 import socket
 import struct
 import sys
+from collections import Counter
+from math import log2
 
 import pytest
 
@@ -92,7 +94,19 @@ def write_capture(tmp_path, packets, filename="dns-test.pcap"):
 
 
 def encoded_label(index):
-    return hashlib.sha256(f"pcap-sherlock-dns-{index}".encode()).hexdigest()[:32]
+    for attempt in range(100):
+        value = hashlib.sha256(
+            f"pcap-sherlock-dns-{index}-{attempt}".encode()
+        ).hexdigest()[:32]
+        counts = Counter(value)
+        entropy = -sum(
+            (count / len(value)) * log2(count / len(value))
+            for count in counts.values()
+        )
+        if entropy >= 3.6:
+            return value
+
+    raise AssertionError("Unable to generate a high-entropy test label")
 
 
 def tunnel_queries(count=8, spacing_us=100_000):

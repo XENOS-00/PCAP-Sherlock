@@ -81,7 +81,7 @@ The initial heuristic requires:
 - Shannon entropy of at least 3.5 bits per character.
 - At least two trailing labels after the candidate label.
 
-The reported `domain_suffix` is the PSL-derived registrable domain. This keeps queries grouped when their nested subdomains change. Private PSL suffixes are included so unrelated tenants on shared hosting providers are not merged into one group. The parser uses the bundled PSL snapshot and does not make network requests during capture analysis; upgrading `tldextract` updates that snapshot.
+The reported `registrable_domain` is derived from the Public Suffix List (PSL). This keeps queries grouped when their nested subdomains change. Private PSL suffixes are included so unrelated tenants on shared hosting providers are not merged into one group. The parser uses the bundled PSL snapshot and does not make network requests during capture analysis; upgrading `tldextract` updates that snapshot.
 
 A single long query is not enough to trigger a finding. Results include the client, domain suffix, resolver addresses, query count, unique-label count, entropy measurements, timestamps, and up to five sample query names.
 

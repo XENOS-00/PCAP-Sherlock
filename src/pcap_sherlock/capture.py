@@ -32,7 +32,7 @@ class TCPProbe:
 
 @dataclass(frozen=True, slots=True)
 class UDPProbe:
-    """Compact representation of a UDP datagram."""
+    """Compact representation of a UDP datagram usable as a scan probe."""
 
     source_ip: str
     destination_ip: str
@@ -244,22 +244,30 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                     )
                                 )
                         elif transport == "UDP":
-                            timestamp = _packet_timestamp(frame)
-                            if timestamp is None:
-                                raise ValueError(
-                                    "Packet timestamp is unavailable"
-                                )
-                            timestamp_value, packet_time = timestamp
-                            udp_probes.append(
-                                UDPProbe(
-                                    source_ip=src_ip,
-                                    destination_ip=dst_ip,
-                                    source_port=src_port,
-                                    destination_port=dst_port,
-                                    timestamp=timestamp_value,
-                                    packet_time=packet_time,
-                                )
+                            # DNS replies travel from the resolver to a
+                            # client's ephemeral port. They are responses,
+                            # not outbound UDP scan probes.
+                            is_dns_response = (
+                                "DNS" in aliases
+                                and bool(frame["DNS"].info.flags.qr)
                             )
+                            if not is_dns_response:
+                                timestamp = _packet_timestamp(frame)
+                                if timestamp is None:
+                                    raise ValueError(
+                                        "Packet timestamp is unavailable"
+                                    )
+                                timestamp_value, packet_time = timestamp
+                                udp_probes.append(
+                                    UDPProbe(
+                                        source_ip=src_ip,
+                                        destination_ip=dst_ip,
+                                        source_port=src_port,
+                                        destination_port=dst_port,
+                                        timestamp=timestamp_value,
+                                        packet_time=packet_time,
+                                    )
+                                )
 
                     if "DNS" in aliases:
                         dns_info = frame["DNS"].info

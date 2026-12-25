@@ -23,7 +23,7 @@ class DNSTunnelingFinding:
     """Describe a burst of distinct, long, high-entropy DNS labels."""
 
     source_ip: str
-    domain_suffix: str
+    registrable_domain: str
     resolver_ips: tuple[str, ...]
     query_types: tuple[int, ...]
     query_count: int
@@ -184,7 +184,7 @@ def detect_dns_tunneling(
 
     findings = []
 
-    for (source_ip, domain_suffix), candidates in sorted(groups.items()):
+    for (source_ip, registrable_domain), candidates in sorted(groups.items()):
         candidates.sort(
             key=lambda item: (item.query.timestamp, item.query.query_name)
         )
@@ -236,7 +236,7 @@ def detect_dns_tunneling(
         findings.append(
             DNSTunnelingFinding(
                 source_ip=source_ip,
-                domain_suffix=domain_suffix,
+                registrable_domain=registrable_domain,
                 resolver_ips=tuple(sorted({
                     item.query.destination_ip for item in selected
                 })),
@@ -263,7 +263,7 @@ def detect_dns_tunneling(
             findings,
             key=lambda item: (
                 item.source_ip,
-                item.domain_suffix,
+                item.registrable_domain,
                 item.first_seen,
             ),
         )

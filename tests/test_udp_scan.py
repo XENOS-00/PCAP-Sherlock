@@ -650,3 +650,283 @@ def test_udp_scan_uses_shortest_window_for_same_unique_ports(tmp_path):
     assert finding.destination_ports == tuple(range(53, 63))
     assert finding.udp_packet_count == 10
     assert finding.duration_seconds == pytest.approx(0.9)
+
+
+def horizontal_udp_probe(
+    dst_ip,
+    timestamp_us,
+    dst_port=5353,
+    src_ip="192.0.2.10",
+):
+    """Create a UDP packet targeting one host on a fixed destination port."""
+
+    return (src_ip, dst_ip, 53000, dst_port, timestamp_us)
+
+
+def horizontal_udp_test_packets(
+    count=10,
+    dst_port=5353,
+    src_ip="192.0.2.10",
+):
+    """Create one source probing multiple unique destination hosts."""
+
+    return [
+        horizontal_udp_probe(
+            f"198.51.100.{10 + index}",
+            index * 100_000,
+            dst_port=dst_port,
+            src_ip=src_ip,
+        )
+        for index in range(count)
+    ]
+
+
+def test_detects_horizontal_udp_port_scan(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, horizontal_udp_test_packets())
+    )
+    findings = detect_udp_horizontal_port_scans(capture)
+
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.source_ip == "192.0.2.10"
+    assert finding.destination_port == 5353
+    assert finding.destination_ips == tuple(
+        f"198.51.100.{10 + index}" for index in range(10)
+    )
+    assert finding.udp_packet_count == 10
+    assert finding.duration_seconds == pytest.approx(0.9)
+
+
+def test_horizontal_udp_scan_ignores_duplicate_hosts(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    packets = horizontal_udp_test_packets(count=9)
+    packets.append(horizontal_udp_probe("198.51.100.10", 900_000))
+    capture = load_capture(create_udp_capture(tmp_path, packets))
+
+    assert detect_udp_horizontal_port_scans(capture) == ()
+
+
+def test_horizontal_udp_scan_does_not_detect_below_threshold(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    capture = load_capture(
+        create_udp_capture(tmp_path, horizontal_udp_test_packets(count=9))
+    )
+    assert detect_udp_horizontal_port_scans(capture) == ()
+
+
+def test_horizontal_udp_scan_respects_time_window(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    packets = [
+        horizontal_udp_probe(
+            f"198.51.100.{10 + index}",
+            index * 2_000_000,
+        )
+        for index in range(10)
+    ]
+    capture = load_capture(create_udp_capture(tmp_path, packets))
+
+    assert detect_udp_horizontal_port_scans(
+        capture,
+        min_unique_hosts=10,
+        window_seconds=5,
+    ) == ()
+
+
+def test_horizontal_udp_scan_does_not_combine_different_ports(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    packets = horizontal_udp_test_packets(count=5, dst_port=53)
+    packets.extend(horizontal_udp_test_packets(count=5, dst_port=123))
+    packets = [
+        (*packet[:4], packet[4] + (index // 5) * 500_000)
+        for index, packet in enumerate(packets)
+    ]
+    capture = load_capture(create_udp_capture(tmp_path, packets))
+
+    assert detect_udp_horizontal_port_scans(capture) == ()
+
+
+def test_horizontal_udp_scan_does_not_combine_different_sources(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    packets = horizontal_udp_test_packets(count=5, src_ip="192.0.2.10")
+    packets.extend(
+        horizontal_udp_test_packets(count=5, src_ip="192.0.2.11")
+    )
+    packets = [
+        (*packet[:4], packet[4] + (index // 5) * 500_000)
+        for index, packet in enumerate(packets)
+    ]
+    capture = load_capture(create_udp_capture(tmp_path, packets))
+
+    assert detect_udp_horizontal_port_scans(capture) == ()
+
+
+@pytest.mark.parametrize("threshold", [0, 1, -1, 2.5, True])
+def test_horizontal_udp_scan_rejects_invalid_threshold(
+    tmp_path, threshold
+):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    capture = load_capture(
+        create_udp_capture(
+            tmp_path,
+            [horizontal_udp_probe("198.51.100.10", 0)],
+        )
+    )
+    with pytest.raises(ValueError):
+        detect_udp_horizontal_port_scans(
+            capture,
+            min_unique_hosts=threshold,
+        )
+
+
+@pytest.mark.parametrize(
+    "window",
+    [0, -1, float("inf"), float("nan"), "invalid"],
+)
+def test_horizontal_udp_scan_rejects_invalid_window(tmp_path, window):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    capture = load_capture(
+        create_udp_capture(
+            tmp_path,
+            [horizontal_udp_probe("198.51.100.10", 0)],
+        )
+    )
+    with pytest.raises(ValueError):
+        detect_udp_horizontal_port_scans(
+            capture,
+            window_seconds=window,
+        )
+
+
+def test_detects_ipv6_horizontal_udp_port_scan(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    packets = [
+        (
+            "2001:db8::10",
+            f"2001:db8::{index + 100}",
+            53000,
+            5353,
+            index * 100_000,
+        )
+        for index in range(10)
+    ]
+    capture = load_capture(create_ipv6_udp_capture(tmp_path, packets))
+    findings = detect_udp_horizontal_port_scans(capture)
+
+    assert len(findings) == 1
+    assert findings[0].source_ip == "2001:db8::10"
+    assert findings[0].destination_port == 5353
+    assert len(findings[0].destination_ips) == 10
+    assert findings[0].udp_packet_count == 10
+
+
+def test_detects_horizontal_udp_port_scan_in_pcapng(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    capture = load_capture(
+        create_udp_pcapng(tmp_path, horizontal_udp_test_packets())
+    )
+    findings = detect_udp_horizontal_port_scans(capture)
+
+    assert len(findings) == 1
+    assert findings[0].destination_port == 5353
+    assert len(findings[0].destination_ips) == 10
+
+
+def test_cli_detects_horizontal_udp_scan_and_writes_json(
+    monkeypatch, capsys, tmp_path
+):
+    import json
+    import sys
+
+    from pcap_sherlock.cli import main
+
+    capture_path = create_udp_capture(
+        tmp_path,
+        horizontal_udp_test_packets(),
+    )
+    report_path = tmp_path / "horizontal-udp-report.json"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "pcap-sherlock",
+            str(capture_path),
+            "--json-report",
+            str(report_path),
+        ],
+    )
+
+    main()
+    output = capsys.readouterr().out
+
+    assert "Potential horizontal UDP port scan" in output
+    assert "Unique hosts:    10" in output
+    assert "UDP packets:     10" in output
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["findings"]["count"] == 1
+    finding = report["findings"]["items"][0]
+    assert finding["type"] == "udp_horizontal_port_scan"
+    assert finding["source_ip"] == "192.0.2.10"
+    assert finding["destination_port"] == 5353
+    assert len(finding["destination_ips"]) == 10
+    assert finding["udp_packet_count"] == 10
+
+
+def test_horizontal_udp_scan_uses_shortest_window_for_same_hosts(
+    tmp_path,
+):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+    )
+
+    packets = [
+        horizontal_udp_probe("198.51.100.10", 0),
+        horizontal_udp_probe("198.51.100.10", 9_000_000),
+    ]
+    packets.extend(
+        horizontal_udp_probe(
+            f"198.51.100.{11 + index}",
+            9_100_000 + index * 100_000,
+        )
+        for index in range(9)
+    )
+    capture = load_capture(create_udp_capture(tmp_path, packets))
+    findings = detect_udp_horizontal_port_scans(capture)
+
+    assert len(findings) == 1
+    assert len(findings[0].destination_ips) == 10
+    assert findings[0].udp_packet_count == 10
+    assert findings[0].duration_seconds == pytest.approx(0.9)

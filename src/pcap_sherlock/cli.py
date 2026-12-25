@@ -9,7 +9,10 @@ from pcap_sherlock.detectors.port_scan import (
     detect_tcp_horizontal_port_scans,
     detect_tcp_port_scans,
 )
-from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
+from pcap_sherlock.detectors.udp_scan import (
+    detect_udp_horizontal_port_scans,
+    detect_udp_port_scans,
+)
 from pcap_sherlock.reporting.json_report import (
     ReportWriteError,
     write_json_report,
@@ -54,6 +57,7 @@ def main() -> None:
         vertical_findings = detect_tcp_port_scans(capture)
         horizontal_findings = detect_tcp_horizontal_port_scans(capture)
         udp_findings = detect_udp_port_scans(capture)
+        horizontal_udp_findings = detect_udp_horizontal_port_scans(capture)
 
         report_path = None
 
@@ -64,6 +68,7 @@ def main() -> None:
                 port_scan_findings=vertical_findings,
                 horizontal_port_scan_findings=horizontal_findings,
                 udp_port_scan_findings=udp_findings,
+                horizontal_udp_port_scan_findings=horizontal_udp_findings,
             )
 
     except (
@@ -115,7 +120,12 @@ def main() -> None:
 
     print("\n--- SECURITY FINDINGS ---")
 
-    if not vertical_findings and not horizontal_findings and not udp_findings:
+    if (
+        not vertical_findings
+        and not horizontal_findings
+        and not udp_findings
+        and not horizontal_udp_findings
+    ):
         print("No supported TCP or UDP scan patterns detected.")
 
     finding_number = 1
@@ -168,7 +178,30 @@ def main() -> None:
         )
         finding_number += 1
 
-    if vertical_findings or horizontal_findings or udp_findings:
+    for finding in horizontal_udp_findings:
+        print(
+            f"\nFinding #{finding_number}: "
+            "Potential horizontal UDP port scan"
+        )
+        print(f"  Source IP:       {finding.source_ip}")
+        print(f"  Destination port: {finding.destination_port}")
+        print(f"  Unique hosts:    {len(finding.destination_ips)}")
+        print(f"  UDP packets:     {finding.udp_packet_count}")
+        print(f"  Duration:        {finding.duration_seconds:.3f} seconds")
+        print(f"  First seen:      {finding.first_seen}")
+        print(f"  Last seen:       {finding.last_seen}")
+        print(
+            "  Destination IPs: "
+            + ", ".join(finding.destination_ips)
+        )
+        finding_number += 1
+
+    if (
+        vertical_findings
+        or horizontal_findings
+        or udp_findings
+        or horizontal_udp_findings
+    ):
         print(
             "\nNote: These findings indicate potentially suspicious "
             "scanning behavior, not confirmed malicious activity."

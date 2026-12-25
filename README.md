@@ -54,6 +54,20 @@ Detection considers:
 - UDP datagrams.
 - Detection time window.
 
+**4. Horizontal UDP Port-Scan Detection**
+
+Identifies a source sending UDP datagrams to the same destination port across multiple destination hosts within a time window.
+
+Detection considers:
+
+- Source IP address.
+- Destination UDP port.
+- Number of unique destination hosts.
+- UDP datagrams.
+- Detection time window.
+
+UDP scan findings are heuristic because UDP has no TCP-style handshake. They are indicators for investigation, not confirmation of malicious activity.
+
 **Default detection configuration**
 
 | Detector | Minimum unique items | Detection window |
@@ -61,6 +75,7 @@ Detection considers:
 | Vertical TCP scan | 10 destination ports | 10 seconds |
 | Horizontal TCP scan | 10 destination hosts | 10 seconds |
 | Vertical UDP scan | 10 destination ports | 10 seconds |
+| Horizontal UDP scan | 10 destination hosts | 10 seconds |
 
 Detection results include relevant source and destination addresses, ports or hosts, packet counts, timestamps, and scan duration.
 
@@ -268,6 +283,7 @@ Supported finding types:
 | `tcp_syn_port_scan` | Vertical TCP SYN port scan |
 | `tcp_syn_horizontal_port_scan` | Horizontal TCP SYN port scan |
 | `udp_port_scan` | Vertical UDP port scan |
+| `udp_horizontal_port_scan` | Horizontal UDP port scan |
 
 Finding evidence includes:
 
@@ -302,6 +318,7 @@ The automated test suite covers:
 - Vertical TCP SYN port-scan detection.
 - Horizontal TCP SYN port-scan detection.
 - Vertical UDP port-scan detection.
+- Horizontal UDP port-scan detection.
 - Detection thresholds and time windows.
 - CLI behavior.
 - JSON report generation.
@@ -360,8 +377,7 @@ Current limitations include:
 
 - PCAP and PCAPNG parsing and detection have been validated using synthetic captures. Broader testing against diverse real-world captures remains necessary.
 - TCP scan detection currently covers vertical and horizontal initial SYN patterns only.
-- UDP scan detection currently covers vertical scans only.
-- UDP detection counts distinct destination ports but does not correlate ICMP destination-unreachable responses.
+- UDP scan detection is heuristic and does not yet correlate ICMP destination-unreachable responses.
 - Scan detection does not establish whether a destination port is open, closed, or filtered.
 - IPv6 scan detection has dedicated synthetic tests, but broader validation against diverse real-world captures remains necessary.
 - No TCP stream reconstruction.
@@ -375,7 +391,6 @@ Current limitations include:
 Planned improvements include:
 
 - Broader testing with diverse real-world PCAP and PCAPNG captures.
-- Horizontal UDP scan detection.
 - ICMP response correlation for UDP scanning evidence.
 - More comprehensive IPv6 testing.
 - DNS anomaly detection.

@@ -11,7 +11,10 @@ from pcap_sherlock.detectors.port_scan import (
     HorizontalPortScanFinding,
     PortScanFinding,
 )
-from pcap_sherlock.detectors.udp_scan import UDPPortScanFinding
+from pcap_sherlock.detectors.udp_scan import (
+    HorizontalUDPPortScanFinding,
+    UDPPortScanFinding,
+)
 
 
 class ReportWriteError(Exception):
@@ -25,6 +28,9 @@ def build_json_report(
         HorizontalPortScanFinding, ...
     ] = (),
     udp_port_scan_findings: tuple[UDPPortScanFinding, ...] = (),
+    horizontal_udp_port_scan_findings: tuple[
+        HorizontalUDPPortScanFinding, ...
+    ] = (),
 ) -> dict[str, Any]:
     """Build a structured JSON report."""
 
@@ -50,6 +56,14 @@ def build_json_report(
             **asdict(finding),
         }
         for finding in udp_port_scan_findings
+    )
+
+    findings.extend(
+        {
+            "type": "udp_horizontal_port_scan",
+            **asdict(finding),
+        }
+        for finding in horizontal_udp_port_scan_findings
     )
 
     return {
@@ -88,6 +102,9 @@ def write_json_report(
         HorizontalPortScanFinding, ...
     ] = (),
     udp_port_scan_findings: tuple[UDPPortScanFinding, ...] = (),
+    horizontal_udp_port_scan_findings: tuple[
+        HorizontalUDPPortScanFinding, ...
+    ] = (),
 ) -> Path:
     """Write the analysis results to a JSON file."""
 
@@ -121,6 +138,7 @@ def write_json_report(
             port_scan_findings,
             horizontal_port_scan_findings,
             udp_port_scan_findings,
+            horizontal_udp_port_scan_findings,
         )
 
         path.write_text(

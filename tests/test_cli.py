@@ -28,6 +28,22 @@ def test_cli_analyzes_capture(monkeypatch, capsys):
 
     assert "PCAP-SHERLOCK" in output
     assert "Total packets: 1" in output
+    assert any(
+        line.startswith("Protocol") and "Packets" in line
+        for line in output.splitlines()
+    )
+    assert any(
+        line.startswith("Source IP") and "Packets" in line
+        for line in output.splitlines()
+    )
+    assert any(
+        line.startswith("Destination IP") and "Packets" in line
+        for line in output.splitlines()
+    )
+    assert any(
+        line.strip().startswith("Port") and "Packets" in line
+        for line in output.splitlines()
+    )
     assert "192.0.2.10" in output
     assert "198.51.100.53" in output
 

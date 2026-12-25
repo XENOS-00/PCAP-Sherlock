@@ -192,7 +192,10 @@ def detect_udp_horizontal_port_scans(
         list[tuple[Decimal, str, str]],
     ] = {}
 
-    for probe in iter_udp_probes(capture):
+    udp_probes = list(iter_udp_probes(capture))
+    icmp_correlations = correlate_udp_icmp_responses(capture, udp_probes)
+
+    for probe in udp_probes:
         key = (probe.source_ip, probe.destination_port)
         probes.setdefault(key, []).append(
             (probe.timestamp, probe.destination_ip, probe.packet_time)

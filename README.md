@@ -149,7 +149,13 @@ Activate it on Linux:
 source .venv/bin/activate
 ```
 
-Install PCAP-Sherlock and its development dependencies:
+Install PCAP-Sherlock:
+
+```bash
+python -m pip install .
+```
+
+For development and testing, install the optional development dependencies instead:
 
 ```bash
 python -m pip install -e ".[dev]"

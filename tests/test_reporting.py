@@ -47,7 +47,7 @@ def test_build_json_report_structure(sample_stats):
 
     assert report["tool"]["name"] == "PCAP-Sherlock"
     assert report["tool"]["version"] == "0.1.0"
-    assert report["report_schema_version"] == "1.3"
+    assert report["report_schema_version"] == "1.4"
     assert report["capture"]["filename"] == "sample.pcap"
     assert report["capture"]["packet_count"] == 1
 

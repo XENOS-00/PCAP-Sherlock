@@ -3,7 +3,7 @@
 **Snapshot date:** 2026-12-26  
 **Branch:** `feature/initial-pcap-analysis`  
 **Profiler:** `src/pcap_sherlock/dns_baseline.py`  
-**CI run:** [DNS tunnelling integration validation, run 11](https://github.com/XENOS-00/PCAP-Sherlock/actions/runs/51906009950)
+**CI evidence:** [Successful DNS tunnelling integration run 10 and its uploaded baseline artifact](https://github.com/XENOS-00/PCAP-Sherlock/actions/runs/51905552600/artifacts/17895303945). The same integration is being rerun after a correction to the near-threshold counter.
 
 This report summarizes the DNS feature profile generated in CI from five benign reference captures and one dnscat2 positive-control capture. The input PCAPs are downloaded and checksum-verified during the workflow; they are not committed to this repository. The full machine-readable output is uploaded as `dns-feature-baseline.json` in the workflow artifact.
 

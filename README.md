@@ -347,6 +347,8 @@ Two additional labelled benign DNS-only captures from the Stratosphere Malware C
 
 Both captures are downloaded during CI, verified against pinned SHA-256 digests, analyzed, and checked for decoded DNS traffic and absence of DNS tunnelling heuristic findings. The original PCAP files are not stored in this repository. These are useful labelled test cases, not an exhaustive representation of benign DNS behavior.
 
+CI also samples two immutable PCAP segments from the [DNS-Tunnel-Datasets research repository](https://github.com/ggyggy666/DNS-Tunnel-Datasets). Its authors describe the `normal` collection as benign DNS traffic sourced from the top one million Cloudflare domains, generated in a simulated network environment, with 2,012,494 records across the dataset. PCAP segments are pinned to an upstream Git commit and verified using their Git blob IDs before analysis. These controlled domain-sweep samples complement, but do not replace, the real-user CTU captures.
+
 The automated test suite covers:
 
 - PCAP and PCAPNG capture reading.
@@ -414,7 +416,7 @@ PCAP-Sherlock is under active development.
 
 Current limitations include:
 
-- PCAP and PCAPNG parsing and detection have been validated using synthetic captures. Broader testing against diverse real-world captures remains necessary.
+- PCAP and PCAPNG parsing and detection have been validated using synthetic captures, a dnscat2 reference capture, Wireshark DNS samples, two labelled real-user DNS captures from Stratosphere MCFP, and controlled benign DNS domain-sweep samples. Broader testing against diverse real-world networks and DNS applications remains necessary.
 - TCP scan detection currently covers vertical and horizontal initial SYN patterns only.
 - ICMP correlation is limited to Destination Unreachable messages with a matching quoted UDP four-tuple and a response delay of up to 10 seconds. NAT address/port translation is not handled; malformed or truncated quotations are ignored.
 - Scan detection does not establish whether a destination port is open, closed, or filtered.

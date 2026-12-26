@@ -83,7 +83,7 @@ The initial heuristic requires:
 
 The reported `registrable_domain` is derived from the Public Suffix List (PSL). This keeps queries grouped when their nested subdomains change. Private PSL suffixes are included so unrelated tenants on shared hosting providers are not merged into one group. The parser uses the bundled PSL snapshot and does not make network requests during capture analysis; upgrading `tldextract` updates that snapshot.
 
-A single long query is not enough to trigger a finding. Results include the client, domain suffix, resolver addresses, query count, unique-label count, entropy measurements, timestamps, and up to five sample query names.
+A single long query is not enough to trigger a finding. Results include the client, domain suffix, resolver addresses, query count, unique-label count, entropy measurements, query rate, median inter-query interval, timing variability, minimum/average/maximum candidate-label length, timestamps, and up to five sample query names. These additional measurements describe the observed pattern; they are not a calibrated confidence score or proof of tunnelling.
 
 This is a heuristic for investigation. Long, high-entropy DNS labels can also occur in legitimate services, and the detector does not prove DNS tunnelling or data exfiltration.
 

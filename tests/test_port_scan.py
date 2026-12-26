@@ -12,7 +12,17 @@ from pcap_sherlock.detectors.port_scan import (
 )
 
 
-def build_tcp_packet(src_ip, dst_ip, src_port, dst_port, flags, packet_id):
+def build_tcp_packet(
+    src_ip,
+    dst_ip,
+    src_port,
+    dst_port,
+    flags,
+    packet_id,
+    sequence=1000,
+    acknowledgement=0,
+    payload=b"",
+):
     """Build an Ethernet/IPv4/TCP packet."""
 
     tcp_flags = (5 << 12) | flags
@@ -21,15 +31,15 @@ def build_tcp_packet(src_ip, dst_ip, src_port, dst_port, flags, packet_id):
         "!HHIIHHHH",
         src_port,
         dst_port,
-        1000,
-        0,
+        sequence,
+        acknowledgement,
         tcp_flags,
         64240,
         0,
         0,
     )
 
-    ip_length = 20 + len(tcp)
+    ip_length = 20 + len(tcp) + len(payload)
 
     ip = struct.pack(
         "!BBHHHBBH4s4s",
@@ -47,7 +57,7 @@ def build_tcp_packet(src_ip, dst_ip, src_port, dst_port, flags, packet_id):
 
     ethernet = bytes.fromhex("00112233445566778899aabb0800")
 
-    return ethernet + ip + tcp
+    return ethernet + ip + tcp + payload
 
 
 def create_capture(tmp_path, packet_specs):
@@ -67,7 +77,18 @@ def create_capture(tmp_path, packet_specs):
     records = []
 
     for index, spec in enumerate(packet_specs, start=1):
-        src_ip, dst_ip, src_port, dst_port, flags, timestamp_us = spec
+        (
+            src_ip,
+            dst_ip,
+            src_port,
+            dst_port,
+            flags,
+            timestamp_us,
+            *tcp_fields,
+        ) = spec
+        sequence = tcp_fields[0] if len(tcp_fields) > 0 else 1000
+        acknowledgement = tcp_fields[1] if len(tcp_fields) > 1 else 0
+        payload = tcp_fields[2] if len(tcp_fields) > 2 else b""
 
         packet = build_tcp_packet(
             src_ip,
@@ -76,6 +97,9 @@ def create_capture(tmp_path, packet_specs):
             dst_port,
             flags,
             index,
+            sequence,
+            acknowledgement,
+            payload,
         )
 
         seconds, microseconds = divmod(timestamp_us, 1_000_000)
@@ -350,15 +374,27 @@ def test_cli_detects_port_scan_and_writes_json(
     assert report["findings"]["count"] == 1
     assert report["findings"]["items"][0]["type"] == "tcp_syn_port_scan"
 
-def horizontal_probe(host, timestamp_us, flags=0x02):
+def horizontal_probe(
+    host,
+    timestamp_us,
+    flags=0x02,
+    source_port=53000,
+    destination_port=22,
+    sequence=1000,
+    acknowledgement=0,
+    payload=b"",
+):
     """Create a TCP probe targeting the same port on different hosts."""
     return (
         "192.0.2.10",
         host,
-        53000,
-        22,
+        source_port,
+        destination_port,
         flags,
         timestamp_us,
+        sequence,
+        acknowledgement,
+        payload,
     )
 
 
@@ -387,6 +423,80 @@ def test_detects_horizontal_tcp_syn_scan(tmp_path):
     assert len(finding.destination_ips) == 10
     assert finding.syn_packet_count == 10
     assert finding.duration_seconds == pytest.approx(0.9)
+
+
+def test_horizontal_connection_fanout_is_not_classified_as_syn_scan(tmp_path):
+    packets = []
+
+    # Model a busy HTTPS client: 21 initial SYNs to 11 hosts, with 20
+    # complete handshakes followed by application payload.
+    for index in range(21):
+        host = f"192.0.2.{20 + index % 11}"
+        source_port = 53000 + index
+        timestamp_us = index * 300_000
+
+        packets.append(
+            horizontal_probe(
+                host,
+                timestamp_us,
+                source_port=source_port,
+                destination_port=443,
+            )
+        )
+
+        if index < 20:
+            packets.append(
+                (
+                    host,
+                    "192.0.2.10",
+                    443,
+                    source_port,
+                    0x12,
+                    timestamp_us + 50_000,
+                    2000 + index,
+                    1001,
+                    b"",
+                )
+            )
+            packets.append(
+                (
+                    "192.0.2.10",
+                    host,
+                    source_port,
+                    443,
+                    0x10,
+                    timestamp_us + 100_000,
+                    1001,
+                    2001 + index,
+                    b"",
+                )
+            )
+            packets.append(
+                (
+                    "192.0.2.10",
+                    host,
+                    source_port,
+                    443,
+                    0x18,
+                    timestamp_us + 150_000,
+                    1001,
+                    2001 + index,
+                    b"GET / HTTP/1.1\\r\\n\\r\\n",
+                )
+            )
+
+    capture = load_capture(create_capture(tmp_path, packets))
+    findings = detect_tcp_horizontal_port_scans(capture)
+
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.syn_packet_count == 21
+    assert len(finding.destination_ips) == 11
+    assert finding.syn_ack_host_count == 11
+    assert finding.handshake_host_count == 11
+    assert finding.payload_host_count == 11
+    assert finding.payload_packet_count == 20
+    assert finding.classification == "connection_fanout"
 
 
 def test_horizontal_scan_ignores_duplicate_hosts(tmp_path):

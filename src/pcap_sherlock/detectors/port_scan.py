@@ -69,7 +69,7 @@ def detect_tcp_port_scans(
         if best_result is None:
             continue
 
-        ports, packet_count, first_seen, last_seen, duration = best_result
+        ports, packet_count, first_seen, last_seen, duration, _, _ = best_result
 
         findings.append(
             PortScanFinding(
@@ -88,7 +88,7 @@ def detect_tcp_port_scans(
 
 @dataclass(frozen=True)
 class HorizontalPortScanFinding:
-    """Represent a potential horizontal TCP SYN port scan."""
+    """Represent horizontal TCP activity with connection-outcome evidence."""
 
     source_ip: str
     destination_port: int
@@ -97,6 +97,11 @@ class HorizontalPortScanFinding:
     first_seen: str
     last_seen: str
     duration_seconds: float
+    classification: str = "scan_candidate"
+    syn_ack_host_count: int = 0
+    handshake_host_count: int = 0
+    payload_host_count: int = 0
+    payload_packet_count: int = 0
 
 
 def detect_tcp_horizontal_port_scans(
@@ -140,7 +145,53 @@ def detect_tcp_horizontal_port_scans(
         if best_result is None:
             continue
 
-        hosts, packet_count, first_seen, last_seen, duration = best_result
+        (
+            hosts,
+            packet_count,
+            first_seen,
+            last_seen,
+            duration,
+            window_start,
+            window_end,
+        ) = best_result
+
+        flows = {}
+        for probe in iter_initial_tcp_syn_probes(capture):
+            if (
+                probe.source_ip == source_ip
+                and probe.destination_port == destination_port
+                and probe.destination_ip in hosts
+                and window_start <= probe.timestamp <= window_end
+            ):
+                flows[(probe.destination_ip, probe.source_port)] = probe
+
+        syn_ack_hosts = {
+            probe.destination_ip
+            for probe in flows.values()
+            if probe.syn_ack_received
+        }
+        handshake_hosts = {
+            probe.destination_ip
+            for probe in flows.values()
+            if probe.handshake_completed
+        }
+        payload_hosts = {
+            probe.destination_ip
+            for probe in flows.values()
+            if probe.handshake_completed and probe.payload_packet_count > 0
+        }
+        payload_packet_count = sum(
+            probe.payload_packet_count for probe in flows.values()
+        )
+
+        # Treat widespread, established, data-carrying connections as
+        # connection fan-out rather than calling them a SYN scan. The
+        # threshold for the scan itself remains unchanged.
+        classification = (
+            "connection_fanout"
+            if len(payload_hosts) * 5 >= len(hosts) * 4
+            else "scan_candidate"
+        )
 
         findings.append(
             HorizontalPortScanFinding(
@@ -151,6 +202,11 @@ def detect_tcp_horizontal_port_scans(
                 first_seen=first_seen,
                 last_seen=last_seen,
                 duration_seconds=duration,
+                classification=classification,
+                syn_ack_host_count=len(syn_ack_hosts),
+                handshake_host_count=len(handshake_hosts),
+                payload_host_count=len(payload_hosts),
+                payload_packet_count=payload_packet_count,
             )
         )
 

@@ -32,7 +32,7 @@ Identifies potential TCP SYN scans based on:
 
 **2. Horizontal TCP SYN Port-Scan Detection**
 
-Identifies a source probing the same TCP destination port across multiple destination hosts within a time window.
+Identifies a source probing the same TCP destination port across multiple destination hosts within a time window. The finding also reports observed SYN-ACK replies, completed handshakes, and payload-bearing hosts. When most destination hosts complete a handshake and exchange TCP payload, the activity is labelled connection fan-out rather than a SYN scan. This is an evidence-based classification, not proof that the traffic is benign.
 
 Detection considers:
 
@@ -302,7 +302,7 @@ Supported finding types:
 | Finding type | Description |
 |---|---|
 | `tcp_syn_port_scan` | Vertical TCP SYN port scan |
-| `tcp_syn_horizontal_port_scan` | Horizontal TCP SYN port scan |
+| `tcp_syn_horizontal_port_scan` | Horizontal TCP SYN activity, with connection-outcome classification and evidence |
 | `udp_port_scan` | Vertical UDP port scan |
 | `udp_horizontal_port_scan` | Horizontal UDP port scan |
 | `dns_tunneling_heuristic` | Burst of distinct long, high-entropy DNS subdomain labels |

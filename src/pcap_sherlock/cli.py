@@ -243,14 +243,23 @@ def main() -> None:
         finding_number += 1
 
     for finding in horizontal_findings:
-        print(
-            f"\nFinding #{finding_number}: "
-            "Potential horizontal TCP SYN port scan"
-        )
+        if finding.classification == "connection_fanout":
+            finding_title = (
+                "Horizontal TCP connection fan-out "
+                "(not classified as a SYN scan)"
+            )
+        else:
+            finding_title = "Potential horizontal TCP SYN port scan"
+
+        print(f"\nFinding #{finding_number}: {finding_title}")
         print(f"  Source IP:       {finding.source_ip}")
         print(f"  Destination port: {finding.destination_port}")
         print(f"  Unique hosts:    {len(finding.destination_ips)}")
         print(f"  SYN packets:     {finding.syn_packet_count}")
+        print(f"  Hosts with SYN-ACK replies:       {finding.syn_ack_host_count}")
+        print(f"  Hosts with completed handshakes:  {finding.handshake_host_count}")
+        print(f"  Hosts with TCP payload:           {finding.payload_host_count}")
+        print(f"  TCP payload packets:              {finding.payload_packet_count}")
         print(f"  Duration:        {finding.duration_seconds:.3f} seconds")
         print(f"  First seen:      {finding.first_seen}")
         print(f"  Last seen:       {finding.last_seen}")

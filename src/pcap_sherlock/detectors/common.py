@@ -56,7 +56,15 @@ def find_best_scan_window(
     packets: list[tuple[Decimal, ScanKey, str]],
     minimum: int,
     window: Decimal,
-) -> tuple[tuple[ScanKey, ...], int, str, str, float] | None:
+) -> tuple[
+    tuple[ScanKey, ...],
+    int,
+    str,
+    str,
+    float,
+    Decimal,
+    Decimal,
+] | None:
     """Find the strongest qualifying scan window."""
 
     packets.sort(key=lambda item: item[0])
@@ -106,6 +114,8 @@ def find_best_scan_window(
                 packets[left][2],
                 packets[right][2],
                 float(duration),
+                packets[left][0],
+                packets[right][0],
             )
 
     return best_result

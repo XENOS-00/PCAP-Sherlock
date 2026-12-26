@@ -21,13 +21,33 @@ class CaptureReadError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class TCPProbe:
-    """Compact representation of an initial TCP SYN probe."""
+    """Compact initial SYN probe with matched connection-outcome evidence."""
 
     source_ip: str
     destination_ip: str
+    source_port: int
     destination_port: int
     timestamp: Decimal
     packet_time: str
+    syn_ack_received: bool = False
+    handshake_completed: bool = False
+    payload_packet_count: int = 0
+
+
+@dataclass(slots=True)
+class _TCPFlowState:
+    """Mutable per-flow state used while a capture is being read."""
+
+    source_ip: str
+    destination_ip: str
+    source_port: int
+    destination_port: int
+    sequence: int
+    timestamp: Decimal
+    syn_ack_sequence: int | None = None
+    syn_ack_received: bool = False
+    handshake_completed: bool = False
+    payload_packet_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +176,11 @@ def load_capture(file_path: str | Path) -> CaptureData:
     destination_ports: Counter[int] = Counter()
     conversations: Counter[tuple[str, str, str]] = Counter()
 
-    tcp_probes: list[TCPProbe] = []
+    tcp_probe_records: list[tuple[_TCPFlowState, Decimal, str]] = []
+    tcp_flow_states: dict[
+        tuple[str, str, int, int],
+        _TCPFlowState,
+    ] = {}
     udp_probes: list[UDPProbe] = []
     dns_queries: list[DNSQuery] = []
     dns_responses: list[DNSResponse] = []
@@ -240,27 +264,89 @@ def load_capture(file_path: str | Path) -> CaptureData:
 
                         if transport == "TCP":
                             flags = transport_info.flags
+                            timestamp = _packet_timestamp(frame)
+                            flow_key = (src_ip, dst_ip, src_port, dst_port)
+                            reverse_key = (dst_ip, src_ip, dst_port, src_port)
+                            flow_state = tcp_flow_states.get(flow_key)
+                            is_reverse = False
+
+                            if flow_state is None:
+                                flow_state = tcp_flow_states.get(reverse_key)
+                                is_reverse = flow_state is not None
+
                             if (
                                 flags.syn
                                 and not flags.ack
                                 and not flags.fin
                                 and not flags.rst
                             ):
-                                timestamp = _packet_timestamp(frame)
                                 if timestamp is None:
                                     raise ValueError(
                                         "Packet timestamp is unavailable"
                                     )
+
                                 timestamp_value, packet_time = timestamp
-                                tcp_probes.append(
-                                    TCPProbe(
+                                sequence = int(transport_info.seq)
+                                flow_state = tcp_flow_states.get(flow_key)
+
+                                # A new sequence number on the same 4-tuple
+                                # indicates a new connection rather than a
+                                # retransmission of the original SYN.
+                                if (
+                                    flow_state is None
+                                    or flow_state.sequence != sequence
+                                ):
+                                    flow_state = _TCPFlowState(
                                         source_ip=src_ip,
                                         destination_ip=dst_ip,
+                                        source_port=src_port,
                                         destination_port=dst_port,
+                                        sequence=sequence,
                                         timestamp=timestamp_value,
-                                        packet_time=packet_time,
                                     )
+                                    tcp_flow_states[flow_key] = flow_state
+
+                                tcp_probe_records.append(
+                                    (flow_state, timestamp_value, packet_time)
                                 )
+                            elif flow_state is not None and timestamp is not None:
+                                packet_timestamp, _ = timestamp
+                                elapsed = packet_timestamp - flow_state.timestamp
+
+                                if Decimal("0") <= elapsed <= Decimal("10"):
+                                    acknowledgement = int(transport_info.ack)
+                                    sequence = int(transport_info.seq)
+
+                                    if (
+                                        is_reverse
+                                        and flags.syn
+                                        and flags.ack
+                                        and acknowledgement
+                                        == ((flow_state.sequence + 1) & 0xFFFFFFFF)
+                                    ):
+                                        flow_state.syn_ack_received = True
+                                        flow_state.syn_ack_sequence = sequence
+                                    elif (
+                                        not is_reverse
+                                        and flow_state.syn_ack_sequence is not None
+                                        and flags.ack
+                                        and not flags.syn
+                                        and acknowledgement
+                                        == ((flow_state.syn_ack_sequence + 1) & 0xFFFFFFFF)
+                                        and sequence
+                                        == ((flow_state.sequence + 1) & 0xFFFFFFFF)
+                                    ):
+                                        flow_state.handshake_completed = True
+
+                                    if flow_state.handshake_completed:
+                                        tcp_payload = frame["TCP"].packet.payload
+                                        if isinstance(
+                                            tcp_payload,
+                                            (bytes, bytearray, memoryview),
+                                        ):
+                                            flow_state.payload_packet_count += (
+                                                len(tcp_payload) > 0
+                                            )
                         elif transport == "UDP":
                             # DNS replies travel from the resolver to a
                             # client's ephemeral port. They are responses,
@@ -430,7 +516,20 @@ def load_capture(file_path: str | Path) -> CaptureData:
         source_ports=dict(source_ports),
         destination_ports=dict(destination_ports),
         conversations=dict(conversations),
-        tcp_probes=tuple(tcp_probes),
+        tcp_probes=tuple(
+            TCPProbe(
+                source_ip=state.source_ip,
+                destination_ip=state.destination_ip,
+                source_port=state.source_port,
+                destination_port=state.destination_port,
+                timestamp=timestamp,
+                packet_time=packet_time,
+                syn_ack_received=state.syn_ack_received,
+                handshake_completed=state.handshake_completed,
+                payload_packet_count=state.payload_packet_count,
+            )
+            for state, timestamp, packet_time in tcp_probe_records
+        ),
         udp_probes=tuple(udp_probes),
         dns_queries=tuple(dns_queries),
         icmp_packets=tuple(icmp_packets),

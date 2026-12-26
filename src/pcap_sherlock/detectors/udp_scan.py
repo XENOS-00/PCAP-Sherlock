@@ -158,7 +158,7 @@ def detect_udp_port_scans(
         if best_result is None:
             continue
 
-        ports, packet_count, first_seen, last_seen, duration = best_result
+        ports, packet_count, first_seen, last_seen, duration, _, _ = best_result
 
         findings.append(
             UDPPortScanFinding(
@@ -243,7 +243,7 @@ def detect_udp_horizontal_port_scans(
         if best_result is None:
             continue
 
-        hosts, packet_count, first_seen, last_seen, duration = best_result
+        hosts, packet_count, first_seen, last_seen, duration, _, _ = best_result
         findings.append(
             HorizontalUDPPortScanFinding(
                 source_ip=source_ip,

@@ -81,7 +81,7 @@ def build_json_report(
             "name": "PCAP-Sherlock",
             "version": __version__,
         },
-        "report_schema_version": "1.3",
+        "report_schema_version": "1.4",
         "capture": {
             "filename": Path(stats.capture_path).name,
             "packet_count": stats.packet_count,

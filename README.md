@@ -351,6 +351,8 @@ CI also samples two immutable PCAP segments from the [DNS-Tunnel-Datasets resear
 
 The workflow also generates a `dns-feature-baseline.json` artifact from the five benign references and the dnscat2 positive control. It reports percentile distributions for eligible subdomain-label lengths and Shannon entropy, plus candidate-query counts and per-client/registrable-domain burst sizes, query rates, median inter-query intervals, and interval variability. The profiler reads the detector's current default thresholds and grouping rules, while retaining below-threshold windows to show how close benign groups came to the trigger. This is descriptive evidence from a limited reference set, not a calibrated false-positive rate or an automatic threshold-tuning mechanism.
 
+A compact summary of the measured capture-level results and their limitations is available in [the DNS feature baseline report](docs/dns-feature-baseline.md). The complete per-capture distributions are retained in the CI artifact.
+
 The automated test suite covers:
 
 - PCAP and PCAPNG capture reading.

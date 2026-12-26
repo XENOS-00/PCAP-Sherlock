@@ -43,7 +43,7 @@ def _build_single_packet_pcapng(linktype, packet):
     )
 
     timestamp = 1_700_000_000 * 1_000_000
-    packet_padding = b"\\x00" * (-len(packet) % 4)
+    packet_padding = b"\x00" * (-len(packet) % 4)
     packet_block = _pcapng_block(
         6,
         struct.pack(
@@ -86,7 +86,7 @@ def _build_ipv4_tcp_frame(*, mpls=False):
         socket.inet_aton("198.51.100.20"),
     ) + tcp
 
-    ethertype = b"\\x88\\x47" if mpls else b"\\x08\\x00"
+    ethertype = b"\x88\x47" if mpls else b"\x08\x00"
     ethernet = bytes.fromhex("00112233445566778899aabb") + ethertype
     if mpls:
         # One MPLS label with the bottom-of-stack bit set.
@@ -97,8 +97,8 @@ def _build_ipv4_tcp_frame(*, mpls=False):
 @pytest.mark.parametrize(
     "preamble",
     [
-        b"\\x55" * 7 + b"\\xd5",
-        b"\\x55" * 6 + b"\\xd5",
+        b"\x55" * 7 + b"\xd5",
+        b"\x55" * 6 + b"\xd5",
     ],
 )
 def test_load_capture_decodes_ethernet_mpacket(tmp_path, preamble):

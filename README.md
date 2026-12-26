@@ -341,13 +341,11 @@ The GitHub Actions integration workflow checks multiple external DNS reference c
 The Wireshark sample is downloaded during CI from the upstream attachment mirror and verified against a pinned SHA-256 digest before analysis. The digest pins the bytes used by this project; it is not an upstream-published checksum. The sample is kept out of the repository and is not treated as a representative production-network baseline.
 
 Two additional labelled benign DNS-only captures from the Stratosphere Malware Capture Facility Project are checked in CI:
-The Stratosphere host's directory listings do not publish SHA-256 checksums; CI uses digest values from an independently published capture manifest and verifies the exact downloaded bytes before analysis.
 
+- [CTU-Normal-4-only-DNS](https://mcfp.felk.cvut.cz/publicDatasets/CTU-Normal-4-only-DNS/): a 1.9-hour home-network capture with 5,966 packets, filtered to DNS.
+- [CTU-Normal-6-filtered](https://mcfp.felk.cvut.cz/publicDatasets/CTU-Normal-6-filtered/): a 4.5-hour university-network capture filtered to DNS.
 
-- CTU-Normal-4-only-DNS: a 1.9-hour home-network capture with 5,966 packets, filtered to DNS.
-- CTU-Normal-6-filtered: a 4.5-hour university-network capture filtered to DNS.
-
-Both captures are downloaded during CI, verified against pinned SHA-256 digests, analyzed, and checked for decoded DNS traffic and absence of DNS tunnelling heuristic findings. The original PCAP files are not stored in this repository. These are useful labelled test cases, not an exhaustive representation of benign DNS behavior.
+Both captures are downloaded during CI, verified against pinned SHA-256 digests, analyzed, and checked for decoded DNS traffic and absence of DNS tunnelling heuristic findings. The original PCAP files are not stored in this repository. These are useful labelled test cases, not an exhaustive representation of benign DNS behavior. The Stratosphere host's directory listings do not publish SHA-256 checksums; CI uses digest values from an independently published [capture manifest](https://github.com/TRXAlpha/ghostwall/blob/04339e49af851c217c48995694794f4cd3e3210d/agents/dga_eval/results_real_malware.md) and verifies the exact downloaded bytes before analysis.
 
 CI also samples two immutable PCAP segments from the [DNS-Tunnel-Datasets research repository](https://github.com/ggyggy666/DNS-Tunnel-Datasets). Its authors describe the `normal` collection as benign DNS traffic sourced from the top one million Cloudflare domains, generated in a simulated network environment, with 2,012,494 records across the dataset. PCAP segments are pinned to an upstream Git commit and verified using their Git blob IDs before analysis. These controlled domain-sweep samples complement, but do not replace, the real-user CTU captures.
 

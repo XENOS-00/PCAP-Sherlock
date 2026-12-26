@@ -83,7 +83,7 @@ The initial heuristic requires:
 
 The reported `registrable_domain` is derived from the Public Suffix List (PSL). This keeps queries grouped when their nested subdomains change. Private PSL suffixes are included so unrelated tenants on shared hosting providers are not merged into one group. The parser uses the bundled PSL snapshot and does not make network requests during capture analysis; upgrading `tldextract` updates that snapshot.
 
-A single long query is not enough to trigger a finding. Results include the client, domain suffix, resolver addresses, query count, unique-label count, entropy measurements, query rate, median inter-query interval, timing variability, minimum/average/maximum candidate-label length, timestamps, and up to five sample query names. These additional measurements describe the observed pattern; they are not a calibrated confidence score or proof of tunnelling.
+A single long query is not enough to trigger a finding. Results include the client, domain suffix, resolver addresses, query count, unique-label count, entropy measurements, query rate, median inter-query interval, timing variability, minimum/average/maximum candidate-label length, timestamps, and up to five sample query names. Where matching DNS replies are captured, the finding also reports matched-response coverage, response-code counts, answer-record counts, and median response latency. Matching uses reversed client/resolver addresses, DNS transaction ID, question name, and question type. Missing matches may reflect capture loss or asymmetric visibility. These measurements describe observed behavior; they are not a calibrated confidence score or proof of tunnelling.
 
 This is a heuristic for investigation. Long, high-entropy DNS labels can also occur in legitimate services, and the detector does not prove DNS tunnelling or data exfiltration.
 
@@ -404,7 +404,7 @@ Current limitations include:
 - Scan detection does not establish whether a destination port is open, closed, or filtered.
 - IPv6 scan detection has dedicated synthetic tests, but broader validation against diverse real-world captures remains necessary.
 - No TCP stream reconstruction.
-- DNS tunnelling-like detection currently uses a conservative long-label/entropy burst heuristic with PSL-based domain grouping; it does not detect every tunnelling method and may produce false positives.
+- DNS tunnelling-like detection uses a conservative long-label/entropy burst heuristic with PSL-based domain grouping and exact DNS request/response matching where both directions are captured; it does not detect every tunnelling method and may produce false positives.
 - Beaconing detection is not yet implemented.
 - No graphical interface.
 - Detection results require human interpretation and may produce false positives.
@@ -415,7 +415,7 @@ Planned improvements include:
 
 - Broader testing with diverse real-world PCAP and PCAPNG captures.
 - More comprehensive IPv6 testing.
-- Broader DNS anomaly coverage, including response-code patterns and query/response correlation.
+- Broader DNS anomaly coverage, including response payload characteristics and additional response-code patterns.
 - Repeated-connection and beaconing detection.
 - Improved security findings and severity classification.
 - Configurable detection thresholds.

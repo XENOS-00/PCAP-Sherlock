@@ -130,7 +130,7 @@ def _frame_linktype(frame: Any) -> int | None:
         interface_id = int(frame.info.interface_id)
         interface = frame.section_context.interfaces[interface_id]
         return _numeric_protocol_field(interface.linktype)
-    except (AttributeError, IndexError, TypeError, ValueError):
+    except Exception:
         return None
 
 

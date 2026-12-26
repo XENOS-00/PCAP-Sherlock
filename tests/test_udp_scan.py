@@ -1659,10 +1659,20 @@ def test_ntp_fanout_requires_valid_client_server_exchanges(tmp_path):
     ]
     capture = load_capture(create_udp_capture(tmp_path, packets))
 
-    requests = tuple(
+    first_round = tuple(
         replace(probe, ntp_mode=3, ntp_stratum=0)
         for probe in capture.udp_probes
     )
+    repeat_round = tuple(
+        replace(
+            probe,
+            timestamp=probe.timestamp + Decimal("3"),
+            ntp_mode=3,
+            ntp_stratum=0,
+        )
+        for probe in first_round
+    )
+    requests = first_round + repeat_round
     responses = tuple(
         UDPProbe(
             source_ip=probe.destination_ip,

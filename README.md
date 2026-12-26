@@ -333,7 +333,7 @@ pytest -v
 
 ### DNS reference-capture validation
 
-The GitHub Actions integration workflow checks two external reference captures:
+The GitHub Actions integration workflow checks multiple external DNS reference captures:
 
 - A documented dnscat2 capture to preserve detection of known DNS tunnelling activity.
 - Wireshark's `dns.cap` sample, catalogued as a set of "various DNS lookups", to check that ordinary DNS training traffic does not trigger the DNS tunnelling heuristic.
@@ -341,6 +341,8 @@ The GitHub Actions integration workflow checks two external reference captures:
 The Wireshark sample is downloaded during CI from the upstream attachment mirror and verified against a pinned SHA-256 digest before analysis. The digest pins the bytes used by this project; it is not an upstream-published checksum. The sample is kept out of the repository and is not treated as a representative production-network baseline.
 
 Two additional labelled benign DNS-only captures from the Stratosphere Malware Capture Facility Project are checked in CI:
+The Stratosphere host's directory listings do not publish SHA-256 checksums; CI uses digest values from an independently published capture manifest and verifies the exact downloaded bytes before analysis.
+
 
 - CTU-Normal-4-only-DNS: a 1.9-hour home-network capture with 5,966 packets, filtered to DNS.
 - CTU-Normal-6-filtered: a 4.5-hour university-network capture filtered to DNS.

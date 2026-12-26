@@ -14,6 +14,7 @@ from pcap_sherlock.detectors.udp_scan import (
     build_udp_scan_context,
     detect_udp_horizontal_port_scans,
     detect_udp_port_scans,
+    detect_udp_service_fanout_activity,
     detect_udp_traceroute_activity,
 )
 from pcap_sherlock.reporting.json_report import (
@@ -153,6 +154,10 @@ def main() -> None:
             context=udp_context,
         )
         udp_findings = detect_udp_port_scans(capture, context=udp_context)
+        service_fanout_findings = detect_udp_service_fanout_activity(
+            capture,
+            context=udp_context,
+        )
         horizontal_udp_findings = detect_udp_horizontal_port_scans(
             capture,
             context=udp_context,
@@ -171,6 +176,7 @@ def main() -> None:
                 horizontal_udp_port_scan_findings=horizontal_udp_findings,
                 dns_tunneling_findings=dns_findings,
                 udp_traceroute_findings=traceroute_findings,
+                udp_service_fanout_findings=service_fanout_findings,
             )
 
     except (
@@ -241,6 +247,25 @@ def main() -> None:
                     "  Matched ICMP Time Exceeded responses: "
                     f"{activity.time_exceeded_responses}"
                 )
+            print("  Classification: Informational; not counted as a UDP scan.")
+
+    if service_fanout_findings:
+        if not traceroute_findings:
+            print("\n--- INFORMATIONAL ACTIVITY ---")
+        for activity in service_fanout_findings:
+            print(activity.service)
+            print(f"  Source IP:       {activity.source_ip}")
+            print(f"  Destination port: {activity.destination_port}")
+            print(f"  Unique hosts:    {len(activity.destination_ips)}")
+            print(f"  UDP packets:     {activity.udp_packet_count}")
+            print(
+                f"  Matched hosts:   {activity.matched_host_count}/"
+                f"{len(activity.destination_ips)} "
+                f"({activity.response_match_ratio:.0%})"
+            )
+            print(f"  First seen:      {activity.first_seen}")
+            print(f"  Last seen:       {activity.last_seen}")
+            print(f"  Evidence:        {activity.evidence}")
             print("  Classification: Informational; not counted as a UDP scan.")
 
     print("\n--- SECURITY FINDINGS ---")

@@ -93,11 +93,11 @@ def write_capture(tmp_path, packets, filename="dns-test.pcap"):
     return path
 
 
-def encoded_label(index):
+def encoded_label(index, length=32):
     for attempt in range(100):
         value = hashlib.sha256(
             f"pcap-sherlock-dns-{index}-{attempt}".encode()
-        ).hexdigest()[:32]
+        ).hexdigest()[:length]
         counts = Counter(value)
         entropy = -sum(
             (count / len(value)) * log2(count / len(value))
@@ -173,6 +173,31 @@ def test_detects_burst_of_distinct_high_entropy_subdomains(tmp_path):
     assert finding.max_label_length == 32
     assert len(finding.sample_queries) == 5
     assert finding.resolver_ips == ("198.51.100.53",)
+
+
+def test_finding_reports_query_timing_and_label_length_profile(tmp_path):
+    timestamps = [0, 100_000, 300_000, 600_000, 1_000_000, 1_500_000, 2_100_000, 2_800_000]
+    lengths = [24, 26, 28, 30, 32, 34, 36, 38]
+    packets = [
+        build_dns_frame(
+            f"{encoded_label(index, length)}.example.com",
+            timestamp,
+            packet_id=index + 1,
+        )
+        for index, (timestamp, length) in enumerate(zip(timestamps, lengths))
+    ]
+    capture = load_capture(write_capture(tmp_path, packets))
+
+    findings = detect_dns_tunneling(capture)
+
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.queries_per_second == pytest.approx(8 / 2.8, abs=0.001)
+    assert finding.median_inter_query_interval_ms == pytest.approx(400.0)
+    assert finding.inter_query_interval_cv == pytest.approx(0.5)
+    assert finding.minimum_label_length == 24
+    assert finding.average_label_length == pytest.approx(31.0)
+    assert finding.max_label_length == 38
 
 
 def test_does_not_flag_a_single_long_high_entropy_query(tmp_path):
@@ -334,6 +359,8 @@ def test_cli_prints_and_serializes_dns_finding(
     assert "Unique long labels:    8" in output
     assert "example.com" in output
     assert "Query types:           A (1)" in output
+    assert "Query rate:" in output
+    assert "Label length min/avg/max:" in output
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["findings"]["count"] == 1
@@ -341,7 +368,7 @@ def test_cli_prints_and_serializes_dns_finding(
     assert finding["type"] == "dns_tunneling_heuristic"
     assert finding["source_ip"] == "192.0.2.10"
     assert finding["registrable_domain"] == "example.com"
-    assert report["report_schema_version"] == "1.1"
+    assert report["report_schema_version"] == "1.2"
     assert finding["unique_label_count"] == 8
     assert len(finding["sample_queries"]) == 5
 

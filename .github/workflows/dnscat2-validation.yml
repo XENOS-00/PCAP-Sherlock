@@ -207,6 +207,107 @@ jobs:
 
           PY
 
+      - name: Validate controlled benign Cloudflare-domain DNS segments
+        run: |
+          python - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          repository_commit = "e3dccb8a9481cc984592bcc6a018a376dc8e5fac"
+          captures = [
+              {
+                  "name": "normal_00000_20230805150331.pcap",
+                  "size": 3_635_504,
+                  "git_blob_sha1": "54ebff076db7858a610e75d021123220be53d1f1",
+              },
+              {
+                  "name": "normal_00045_20230806121741.pcap",
+                  "size": 3_641_560,
+                  "git_blob_sha1": "f409b9f928c7cd7c98e8b2f0a9e3444fb505e4e9",
+              },
+          ]
+
+          output_dir = Path("validation-artifacts/cloudflare-normal")
+          output_dir.mkdir(parents=True, exist_ok=True)
+
+          for capture in captures:
+              pcap_path = output_dir / capture["name"]
+              report_path = output_dir / f"{capture['name']}.json"
+              stdout_path = output_dir / f"{capture['name']}.txt"
+              stderr_path = output_dir / f"{capture['name']}.diagnostics.txt"
+
+              url = (
+                  "https://raw.githubusercontent.com/ggyggy666/"
+                  "DNS-Tunnel-Datasets/"
+                  f"{repository_commit}/normal/normal/{capture['name']}"
+              )
+              subprocess.run(
+                  [
+                      "curl",
+                      "--fail",
+                      "--location",
+                      "--retry",
+                      "3",
+                      "--retry-all-errors",
+                      url,
+                      "--output",
+                      str(pcap_path),
+                  ],
+                  check=True,
+              )
+
+              assert pcap_path.stat().st_size == capture["size"], (
+                  f"{capture['name']} file size mismatch"
+              )
+              actual_blob_sha1 = subprocess.run(
+                  ["git", "hash-object", str(pcap_path)],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              ).stdout.strip()
+              assert actual_blob_sha1 == capture["git_blob_sha1"], (
+                  f"{capture['name']} Git blob ID mismatch: {actual_blob_sha1}"
+              )
+
+              with stdout_path.open("w", encoding="utf-8") as stdout, stderr_path.open(
+                  "w", encoding="utf-8"
+              ) as stderr:
+                  subprocess.run(
+                      [
+                          "pcap-sherlock",
+                          str(pcap_path),
+                          "--json-report",
+                          str(report_path),
+                      ],
+                      stdout=stdout,
+                      stderr=stderr,
+                      check=True,
+                  )
+
+              report = json.loads(report_path.read_text(encoding="utf-8"))
+              dns_packets = report["statistics"]["protocol_counts"].get("DNS", 0)
+              assert dns_packets > 0, (
+                  f"{capture['name']} yielded no decoded DNS packets"
+              )
+
+              dns_findings = [
+                  item
+                  for item in report["findings"]["items"]
+                  if item.get("type") == "dns_tunneling_heuristic"
+              ]
+              assert not dns_findings, (
+                  f"{capture['name']} produced DNS tunnelling findings: "
+                  f"{dns_findings}"
+              )
+
+              print(
+                  f"PASS: {capture['name']} ({dns_packets} decoded DNS packets, "
+                  "zero DNS tunnelling findings)"
+              )
+
+          PY
+
       - name: Assert DNS detection and absence of known UDP false positives
         run: |
           python - <<'PY'

@@ -37,7 +37,7 @@ def build_dns_frame(
     answer_count = 0
     if response and answer_ip is not None:
         answer_section = (
-            b"\\xc0\\x0c"
+            b"\xc0\x0c"
             + struct.pack("!HHIH", 1, 1, 60, 4)
             + socket.inet_aton(answer_ip)
         )

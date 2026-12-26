@@ -511,6 +511,7 @@ def detect_udp_service_fanout_activity(
                     and response.transaction_id == query.transaction_id
                     and response.query_name == query.query_name
                     and response.query_type == query.query_type
+                    and response.response_code in (0, 3)
                     and Decimal("0")
                     <= response.timestamp - query.timestamp
                     <= max_response_delay

@@ -1,6 +1,6 @@
 """Detect DNS query patterns that may indicate tunnelling-like activity."""
 
-from collections import Counter
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from math import log2
@@ -8,7 +8,7 @@ from statistics import mean, median, pstdev
 
 import tldextract
 
-from pcap_sherlock.capture import CaptureData, DNSQuery
+from pcap_sherlock.capture import CaptureData, DNSQuery, DNSResponse
 
 
 # Use the bundled Public Suffix List snapshot; capture analysis must not
@@ -35,6 +35,11 @@ class DNSTunnelingFinding:
     queries_per_second: float | None
     median_inter_query_interval_ms: float | None
     inter_query_interval_cv: float | None
+    matched_response_count: int
+    response_match_ratio: float
+    response_code_counts: tuple[tuple[int, int], ...]
+    average_response_answer_count: float | None
+    median_response_latency_ms: float | None
     average_label_entropy: float
     minimum_label_length: int
     average_label_length: float
@@ -110,6 +115,69 @@ def _candidate_for_query(
             )
 
     return None
+
+
+def _match_dns_responses(
+    selected: list[_Candidate],
+    responses: tuple[DNSResponse, ...],
+) -> tuple[tuple[DNSResponse, ...], tuple[float, ...]]:
+    """Match captured DNS replies to questions using transaction identity.
+
+    A response must reverse the client/resolver addresses and match the DNS
+    transaction ID, normalized question name, and question type. Responses
+    that predate a request are discarded; unmatched traffic is left alone.
+    """
+
+    indexed: dict[
+        tuple[str, str, int, str, int],
+        deque[DNSResponse],
+    ] = defaultdict(deque)
+
+    for response in responses:
+        key = (
+            response.destination_ip,
+            response.source_ip,
+            response.transaction_id,
+            response.query_name,
+            response.query_type,
+        )
+        indexed[key].append(response)
+
+    for queue in indexed.values():
+        ordered = sorted(queue, key=lambda item: item.timestamp)
+        queue.clear()
+        queue.extend(ordered)
+
+    matched: list[DNSResponse] = []
+    latencies_ms: list[float] = []
+
+    for candidate in selected:
+        query = candidate.query
+        if query.transaction_id is None:
+            continue
+
+        key = (
+            query.source_ip,
+            query.destination_ip,
+            query.transaction_id,
+            query.query_name,
+            query.query_type,
+        )
+        queue = indexed.get(key)
+        if not queue:
+            continue
+
+        while queue and queue[0].timestamp < query.timestamp:
+            queue.popleft()
+
+        if queue:
+            response = queue.popleft()
+            matched.append(response)
+            latencies_ms.append(
+                float((response.timestamp - query.timestamp) * Decimal(1000))
+            )
+
+    return tuple(matched), tuple(latencies_ms)
 
 
 def _validated_window(window_seconds: float) -> Decimal:
@@ -250,6 +318,13 @@ def detect_dns_tunneling(
         ]
         mean_interval_ms = mean(intervals_ms) if intervals_ms else None
         label_lengths = [len(label) for label in label_entropy]
+        matched_responses, response_latencies_ms = _match_dns_responses(
+            selected,
+            capture.dns_responses,
+        )
+        response_code_counts = Counter(
+            response.response_code for response in matched_responses
+        )
 
         findings.append(
             DNSTunnelingFinding(
@@ -278,6 +353,22 @@ def detect_dns_tunneling(
                     round(pstdev(intervals_ms) / mean_interval_ms, 3)
                     if mean_interval_ms is not None and mean_interval_ms > 0
                     else None
+                ),
+                matched_response_count=len(matched_responses),
+                response_match_ratio=round(
+                    len(matched_responses) / len(selected), 3
+                ),
+                response_code_counts=tuple(sorted(response_code_counts.items())),
+                average_response_answer_count=(
+                    round(
+                        mean(response.answer_count for response in matched_responses),
+                        3,
+                    )
+                    if matched_responses else None
+                ),
+                median_response_latency_ms=(
+                    round(median(response_latencies_ms), 3)
+                    if response_latencies_ms else None
                 ),
                 average_label_entropy=round(
                     sum(label_entropy.values()) / len(label_entropy), 3

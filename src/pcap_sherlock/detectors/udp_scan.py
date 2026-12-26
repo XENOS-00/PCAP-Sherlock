@@ -102,7 +102,7 @@ def _correlate_time_exceeded_probes(
         ) or (
             packet.protocol == "ICMPv6" and packet.icmp_type == 3
         )
-        if not is_time_exceeded:
+        if not is_time_exceeded or packet.icmp_code != 0:
             continue
 
         flow = parse_quoted_udp_flow(packet.data)

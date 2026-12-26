@@ -61,6 +61,8 @@ class UDPProbe:
     timestamp: Decimal
     packet_time: str
     hop_limit: int | None = None
+    ntp_mode: int | None = None
+    ntp_stratum: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +76,7 @@ class DNSQuery:
     timestamp: Decimal
     packet_time: str
     transaction_id: int | None = None
+    recursion_desired: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +92,7 @@ class DNSResponse:
     answer_count: int
     timestamp: Decimal
     packet_time: str
+    authoritative: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -499,6 +503,15 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                     if "IPv4" in aliases
                                     else getattr(ip_info, "limit", None)
                                 )
+                                ntp_mode = None
+                                ntp_stratum = None
+                                if src_port == 123 and dst_port == 123:
+                                    udp_payload = analysis_frame["UDP"].packet.payload
+                                    if isinstance(udp_payload, (bytes, bytearray, memoryview)):
+                                        ntp_payload = bytes(udp_payload)
+                                        if len(ntp_payload) >= 48:
+                                            ntp_mode = ntp_payload[0] & 0x07
+                                            ntp_stratum = ntp_payload[1]
                                 if hasattr(hop_limit_field, "total_seconds"):
                                     hop_limit = int(
                                         hop_limit_field.total_seconds()
@@ -516,6 +529,8 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                         timestamp=timestamp_value,
                                         packet_time=packet_time,
                                         hop_limit=hop_limit,
+                                        ntp_mode=ntp_mode,
+                                        ntp_stratum=ntp_stratum,
                                     )
                                 )
 
@@ -546,10 +561,12 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                                     query_name=query_name.rstrip(".").lower(),
                                                     query_type=query_type,
                                                     transaction_id=transaction_id,
+                                                recursion_desired=bool(dns_info.flags.rd),
                                                     response_code=response_code,
                                                     answer_count=answer_count,
                                                     timestamp=timestamp_value,
                                                     packet_time=packet_time,
+                                                    authoritative=bool(dns_info.flags.aa),
                                                 )
                                             )
                             elif dns_info.question:

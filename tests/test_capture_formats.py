@@ -171,7 +171,7 @@ def test_cli_analyzes_pcapng(monkeypatch, capsys):
     monkeypatch.setattr(
         sys,
         "argv",
-        ["pcap-sherlock", str(PCAPNG_SAMPLE), "--show", "hosts"],
+        ["pcap-sherlock", str(PCAPNG_SAMPLE), "--show", "hosts", "--show", "summary"],
     )
 
     main()

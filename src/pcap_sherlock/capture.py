@@ -52,6 +52,22 @@ class DNSQuery:
     query_type: int
     timestamp: Decimal
     packet_time: str
+    transaction_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DNSResponse:
+    """Compact representation of one DNS response question and its metadata."""
+
+    source_ip: str
+    destination_ip: str
+    query_name: str
+    query_type: int
+    transaction_id: int
+    response_code: int
+    answer_count: int
+    timestamp: Decimal
+    packet_time: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +100,7 @@ class CaptureData:
     udp_probes: tuple[UDPProbe, ...]
     dns_queries: tuple[DNSQuery, ...]
     icmp_packets: tuple[ICMPPacket, ...]
+    dns_responses: tuple[DNSResponse, ...] = ()
 
 
 def _packet_timestamp(frame: Any) -> tuple[Decimal, str] | None:
@@ -142,6 +159,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
     tcp_probes: list[TCPProbe] = []
     udp_probes: list[UDPProbe] = []
     dns_queries: list[DNSQuery] = []
+    dns_responses: list[DNSResponse] = []
     icmp_packets: list[ICMPPacket] = []
     packet_count = 0
 
@@ -271,10 +289,38 @@ def load_capture(file_path: str | Path) -> CaptureData:
 
                     if "DNS" in aliases:
                         dns_info = frame["DNS"].info
-                        if not dns_info.flags.qr and dns_info.question:
-                            timestamp = _packet_timestamp(frame)
-                            if timestamp is not None:
-                                timestamp_value, packet_time = timestamp
+                        timestamp = _packet_timestamp(frame)
+                        transaction_id = _numeric_protocol_field(dns_info.id)
+                        if timestamp is not None and transaction_id is not None:
+                            timestamp_value, packet_time = timestamp
+                            if dns_info.flags.qr:
+                                response_code = _numeric_protocol_field(
+                                    dns_info.flags.rcode
+                                )
+                                answer_count = _numeric_protocol_field(
+                                    dns_info.ancount
+                                )
+                                if response_code is not None and answer_count is not None:
+                                    for question in dns_info.question:
+                                        query_name = question.name.name
+                                        query_type = _numeric_protocol_field(
+                                            question.type
+                                        )
+                                        if query_name and query_type is not None:
+                                            dns_responses.append(
+                                                DNSResponse(
+                                                    source_ip=src_ip,
+                                                    destination_ip=dst_ip,
+                                                    query_name=query_name.rstrip(".").lower(),
+                                                    query_type=query_type,
+                                                    transaction_id=transaction_id,
+                                                    response_code=response_code,
+                                                    answer_count=answer_count,
+                                                    timestamp=timestamp_value,
+                                                    packet_time=packet_time,
+                                                )
+                                            )
+                            elif dns_info.question:
                                 for question in dns_info.question:
                                     query_name = question.name.name
                                     query_type = _numeric_protocol_field(
@@ -289,6 +335,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                                 query_type=query_type,
                                                 timestamp=timestamp_value,
                                                 packet_time=packet_time,
+                                                transaction_id=transaction_id,
                                             )
                                         )
 
@@ -387,4 +434,5 @@ def load_capture(file_path: str | Path) -> CaptureData:
         udp_probes=tuple(udp_probes),
         dns_queries=tuple(dns_queries),
         icmp_packets=tuple(icmp_packets),
+        dns_responses=tuple(dns_responses),
     )

@@ -23,6 +23,8 @@ def build_dns_frame(
     source_ip="192.0.2.10",
     destination_ip="198.51.100.53",
     packet_id=1,
+    response_code=0,
+    answer_ip=None,
 ):
     labels = query_name.rstrip(".").split(".")
     encoded_name = b"".join(
@@ -30,11 +32,21 @@ def build_dns_frame(
         for label in labels
     ) + b"\x00"
 
-    flags = 0x8180 if response else 0x0100
+    flags = (0x8180 | response_code) if response else 0x0100
+    answer_section = b""
+    answer_count = 0
+    if response and answer_ip is not None:
+        answer_section = (
+            b"\\xc0\\x0c"
+            + struct.pack("!HHIH", 1, 1, 60, 4)
+            + socket.inet_aton(answer_ip)
+        )
+        answer_count = 1
     dns = (
-        struct.pack("!HHHHHH", packet_id, flags, 1, 0, 0, 0)
+        struct.pack("!HHHHHH", packet_id, flags, 1, answer_count, 0, 0)
         + encoded_name
         + struct.pack("!HH", 1, 1)
+        + answer_section
     )
 
     source_port, destination_port = (53, 53000) if response else (53000, 53)
@@ -136,7 +148,7 @@ def test_capture_collects_dns_questions(tmp_path):
     assert query.query_type == 1
 
 
-def test_capture_does_not_collect_dns_responses_as_queries(tmp_path):
+def test_capture_retains_dns_response_metadata_not_as_queries(tmp_path):
     capture_path = write_capture(
         tmp_path,
         [
@@ -146,6 +158,8 @@ def test_capture_does_not_collect_dns_responses_as_queries(tmp_path):
                 response=True,
                 source_ip="198.51.100.53",
                 destination_ip="192.0.2.10",
+                packet_id=77,
+                response_code=3,
             )
         ],
     )
@@ -153,6 +167,15 @@ def test_capture_does_not_collect_dns_responses_as_queries(tmp_path):
     capture = load_capture(capture_path)
 
     assert capture.dns_queries == ()
+    assert len(capture.dns_responses) == 1
+    response = capture.dns_responses[0]
+    assert response.source_ip == "198.51.100.53"
+    assert response.destination_ip == "192.0.2.10"
+    assert response.transaction_id == 77
+    assert response.query_name == "www.example.com"
+    assert response.query_type == 1
+    assert response.response_code == 3
+    assert response.answer_count == 0
 
 
 def test_detects_burst_of_distinct_high_entropy_subdomains(tmp_path):
@@ -198,6 +221,39 @@ def test_finding_reports_query_timing_and_label_length_profile(tmp_path):
     assert finding.minimum_label_length == 24
     assert finding.average_label_length == pytest.approx(31.0)
     assert finding.max_label_length == 38
+
+
+def test_correlates_dns_responses_by_transaction_and_question(tmp_path):
+    packets = []
+    for index, (timestamp, query_packet) in enumerate(tunnel_queries()):
+        packets.append((timestamp, query_packet))
+        response_id = index + 1 if index % 2 == 0 else index + 101
+        response_code = 3 if index in (2, 6) else 0
+        answer_ip = "203.0.113.53" if response_code == 0 else None
+        packets.append(
+            build_dns_frame(
+                f"{encoded_label(index)}.example.com",
+                timestamp + 50_000,
+                response=True,
+                source_ip="198.51.100.53",
+                destination_ip="192.0.2.10",
+                packet_id=response_id,
+                response_code=response_code,
+                answer_ip=answer_ip,
+            )
+        )
+
+    capture = load_capture(write_capture(tmp_path, packets))
+    findings = detect_dns_tunneling(capture)
+
+    assert len(findings) == 1
+    finding = findings[0]
+    assert len(capture.dns_responses) == 8
+    assert finding.matched_response_count == 4
+    assert finding.response_match_ratio == pytest.approx(0.5)
+    assert finding.response_code_counts == ((0, 2), (3, 2))
+    assert finding.average_response_answer_count == pytest.approx(0.5)
+    assert finding.median_response_latency_ms == pytest.approx(50.0)
 
 
 def test_does_not_flag_a_single_long_high_entropy_query(tmp_path):
@@ -361,6 +417,7 @@ def test_cli_prints_and_serializes_dns_finding(
     assert "Query types:           A (1)" in output
     assert "Query rate:" in output
     assert "Label length min/avg/max:" in output
+    assert "DNS responses matched:" in output
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["findings"]["count"] == 1
@@ -368,7 +425,7 @@ def test_cli_prints_and_serializes_dns_finding(
     assert finding["type"] == "dns_tunneling_heuristic"
     assert finding["source_ip"] == "192.0.2.10"
     assert finding["registrable_domain"] == "example.com"
-    assert report["report_schema_version"] == "1.2"
+    assert report["report_schema_version"] == "1.3"
     assert finding["unique_label_count"] == 8
     assert len(finding["sample_queries"]) == 5
 

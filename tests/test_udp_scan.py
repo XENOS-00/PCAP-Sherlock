@@ -2,15 +2,25 @@
 
 import socket
 import struct
+from dataclasses import replace
+from decimal import Decimal
+
 import pytest
 
-from pcap_sherlock.capture import load_capture
+from pcap_sherlock.capture import (
+    DNSQuery,
+    DNSResponse,
+    UDPProbe,
+    load_capture,
+)
 
 
-def build_udp_packet(src_ip, dst_ip, src_port, dst_port, packet_id, ttl=64):
+def build_udp_packet(
+    src_ip, dst_ip, src_port, dst_port, packet_id, ttl=64, payload=b""
+):
     """Build an Ethernet/IPv4/UDP packet."""
 
-    udp_length = 8
+    udp_length = 8 + len(payload)
 
     udp = struct.pack(
         "!HHHH",
@@ -18,7 +28,7 @@ def build_udp_packet(src_ip, dst_ip, src_port, dst_port, packet_id, ttl=64):
         dst_port,
         udp_length,
         0,
-    )
+    ) + payload
 
     ip_length = 20 + len(udp)
 
@@ -1553,3 +1563,150 @@ def test_cli_renders_and_serializes_udp_icmp_evidence(
     finding = report["findings"]["items"][0]
     assert finding["icmp_responses"][0]["protocol"] == "ICMPv4"
     assert finding["icmp_responses"][0]["description"] == "Port unreachable"
+
+
+
+def test_dns_iterative_fanout_requires_correlated_nonrecursive_responses(
+    tmp_path,
+):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+        detect_udp_service_fanout_activity,
+    )
+
+    packets = horizontal_udp_test_packets(
+        count=12,
+        dst_port=53,
+        src_ip="192.0.2.53",
+    )
+    capture = load_capture(create_udp_capture(tmp_path, packets))
+
+    queries = []
+    responses = []
+    for index, probe in enumerate(capture.udp_probes):
+        query_name = f"ns{index}.example.net"
+        queries.append(
+            DNSQuery(
+                source_ip=probe.source_ip,
+                destination_ip=probe.destination_ip,
+                query_name=query_name,
+                query_type=1,
+                timestamp=probe.timestamp,
+                packet_time=probe.packet_time,
+                transaction_id=index + 1,
+                recursion_desired=False,
+            )
+        )
+        responses.append(
+            DNSResponse(
+                source_ip=probe.destination_ip,
+                destination_ip=probe.source_ip,
+                query_name=query_name,
+                query_type=1,
+                transaction_id=index + 1,
+                response_code=0,
+                answer_count=1,
+                timestamp=probe.timestamp + Decimal("0.02"),
+                packet_time=probe.packet_time,
+                authoritative=True,
+            )
+        )
+
+    capture = replace(
+        capture,
+        dns_queries=tuple(queries),
+        dns_responses=tuple(responses),
+    )
+
+    activities = detect_udp_service_fanout_activity(capture)
+    assert len(activities) == 1
+    assert activities[0].service == "DNS iterative resolution"
+    assert activities[0].matched_host_count == 12
+    assert activities[0].response_match_ratio == 1.0
+    assert detect_udp_horizontal_port_scans(capture) == ()
+
+    # Recursive client queries, or non-recursive queries without matching
+    # replies, remain eligible for the horizontal-scan detector.
+    recursive_capture = replace(
+        capture,
+        dns_queries=tuple(
+            replace(query, recursion_desired=True)
+            for query in capture.dns_queries
+        ),
+    )
+    assert detect_udp_service_fanout_activity(recursive_capture) == ()
+    assert len(detect_udp_horizontal_port_scans(recursive_capture)) == 1
+
+
+def test_ntp_fanout_requires_valid_client_server_exchanges(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_horizontal_port_scans,
+        detect_udp_service_fanout_activity,
+    )
+
+    packets = [
+        (
+            source_ip,
+            destination_ip,
+            123,
+            123,
+            timestamp,
+        )
+        for source_ip, destination_ip, _, _, timestamp in
+        horizontal_udp_test_packets(count=12, dst_port=123)
+    ]
+    capture = load_capture(create_udp_capture(tmp_path, packets))
+
+    requests = tuple(
+        replace(probe, ntp_mode=3, ntp_stratum=0)
+        for probe in capture.udp_probes
+    )
+    responses = tuple(
+        UDPProbe(
+            source_ip=probe.destination_ip,
+            destination_ip=probe.source_ip,
+            source_port=123,
+            destination_port=123,
+            timestamp=probe.timestamp + Decimal("0.02"),
+            packet_time=probe.packet_time,
+            ntp_mode=4,
+            ntp_stratum=2,
+        )
+        for probe in requests
+    )
+    capture = replace(capture, udp_probes=requests + responses)
+
+    activities = detect_udp_service_fanout_activity(capture)
+    assert len(activities) == 1
+    assert activities[0].service == "NTP client synchronization"
+    assert activities[0].matched_host_count == 12
+    assert activities[0].response_match_ratio == 1.0
+    assert detect_udp_horizontal_port_scans(capture) == ()
+
+    # Client requests without valid server-mode responses stay suspicious.
+    unmatched_capture = replace(capture, udp_probes=requests)
+    assert detect_udp_service_fanout_activity(unmatched_capture) == ()
+    assert len(detect_udp_horizontal_port_scans(unmatched_capture)) == 1
+
+
+def test_capture_extracts_ntp_mode_and_stratum_from_udp_payload(tmp_path):
+    ntp_payload = bytes([0x23, 0]) + (b"\\x00" * 46)
+    frame = build_udp_packet(
+        "192.0.2.10",
+        "198.51.100.20",
+        123,
+        123,
+        1,
+        payload=ntp_payload,
+    )
+    capture = load_capture(
+        create_capture_from_frames(
+            tmp_path,
+            [(100_000, frame)],
+            "ntp-client-mode.pcap",
+        )
+    )
+
+    assert len(capture.udp_probes) == 1
+    assert capture.udp_probes[0].ntp_mode == 3
+    assert capture.udp_probes[0].ntp_stratum == 0

@@ -25,6 +25,8 @@ def build_dns_frame(
     packet_id=1,
     response_code=0,
     answer_ip=None,
+    recursion_desired=True,
+    authoritative=False,
 ):
     labels = query_name.rstrip(".").split(".")
     encoded_name = b"".join(
@@ -32,7 +34,12 @@ def build_dns_frame(
         for label in labels
     ) + b"\x00"
 
-    flags = (0x8180 | response_code) if response else 0x0100
+    flags = (
+        (0x8000 | 0x0080 if response else 0)
+        | (0x0100 if recursion_desired else 0)
+        | (0x0400 if response and authoritative else 0)
+        | (response_code if response else 0)
+    )
     answer_section = b""
     answer_count = 0
     if response and answer_ip is not None:
@@ -135,7 +142,13 @@ def tunnel_queries(count=8, spacing_us=100_000):
 def test_capture_collects_dns_questions(tmp_path):
     capture_path = write_capture(
         tmp_path,
-        [build_dns_frame("www.example.com", 0)],
+        [
+            build_dns_frame(
+                "www.example.com",
+                0,
+                recursion_desired=False,
+            )
+        ],
     )
 
     capture = load_capture(capture_path)
@@ -146,6 +159,7 @@ def test_capture_collects_dns_questions(tmp_path):
     assert query.destination_ip == "198.51.100.53"
     assert query.query_name == "www.example.com"
     assert query.query_type == 1
+    assert query.recursion_desired is False
 
 
 def test_capture_retains_dns_response_metadata_not_as_queries(tmp_path):
@@ -160,6 +174,7 @@ def test_capture_retains_dns_response_metadata_not_as_queries(tmp_path):
                 destination_ip="192.0.2.10",
                 packet_id=77,
                 response_code=3,
+                authoritative=True,
             )
         ],
     )
@@ -176,6 +191,7 @@ def test_capture_retains_dns_response_metadata_not_as_queries(tmp_path):
     assert response.query_type == 1
     assert response.response_code == 3
     assert response.answer_count == 0
+    assert response.authoritative is True
 
 
 def test_detects_burst_of_distinct_high_entropy_subdomains(tmp_path):

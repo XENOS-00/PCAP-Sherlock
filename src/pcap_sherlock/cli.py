@@ -286,8 +286,17 @@ def main() -> None:
         print(f"  Unique long labels:    {finding.unique_label_count}")
         print(f"  DNS queries:           {finding.query_count}")
         print(f"  Duration:              {finding.duration_seconds:.3f} seconds")
+        if finding.queries_per_second is None:
+            print("  Query rate:             unavailable (zero observed duration)")
+        else:
+            print(f"  Query rate:             {finding.queries_per_second:.3f} queries/second")
+        if finding.median_inter_query_interval_ms is not None:
+            print(f"  Median query interval:  {finding.median_inter_query_interval_ms:.3f} ms")
+        if finding.inter_query_interval_cv is not None:
+            print(f"  Interval variability:  {finding.inter_query_interval_cv:.3f} (coefficient of variation)")
         print(f"  Average label entropy: {finding.average_label_entropy:.3f} bits/character")
-        print(f"  Maximum label length:  {finding.max_label_length}")
+        print(f"  Label length min/avg/max: {finding.minimum_label_length} / {finding.average_label_length:.1f} / {finding.max_label_length}")
+        print(f"  Query type diversity:  {len(finding.query_types)} unique type(s)")
         print(f"  Resolver IPs:          {', '.join(finding.resolver_ips)}")
         print(f"  Query types:           {_format_dns_query_types(finding.query_types)}")
         print(f"  First seen:            {finding.first_seen}")

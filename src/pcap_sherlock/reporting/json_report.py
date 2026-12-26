@@ -14,6 +14,7 @@ from pcap_sherlock.detectors.port_scan import (
 from pcap_sherlock.detectors.udp_scan import (
     HorizontalUDPPortScanFinding,
     UDPPortScanFinding,
+    UDPTracerouteFinding,
 )
 from pcap_sherlock.detectors.dns_tunneling import DNSTunnelingFinding
 
@@ -33,6 +34,7 @@ def build_json_report(
         HorizontalUDPPortScanFinding, ...
     ] = (),
     dns_tunneling_findings: tuple[DNSTunnelingFinding, ...] = (),
+    udp_traceroute_findings: tuple[UDPTracerouteFinding, ...] = (),
 ) -> dict[str, Any]:
     """Build a structured JSON report."""
 
@@ -76,12 +78,20 @@ def build_json_report(
         for finding in dns_tunneling_findings
     )
 
+    informational_activity = [
+        {
+            "type": "udp_traceroute_activity",
+            **asdict(finding),
+        }
+        for finding in udp_traceroute_findings
+    ]
+
     return {
         "tool": {
             "name": "PCAP-Sherlock",
             "version": __version__,
         },
-        "report_schema_version": "1.4",
+        "report_schema_version": "1.5",
         "capture": {
             "filename": Path(stats.capture_path).name,
             "packet_count": stats.packet_count,
@@ -101,6 +111,10 @@ def build_json_report(
             "count": len(findings),
             "items": findings,
         },
+        "informational_activity": {
+            "count": len(informational_activity),
+            "items": informational_activity,
+        },
     }
 
 
@@ -116,6 +130,7 @@ def write_json_report(
         HorizontalUDPPortScanFinding, ...
     ] = (),
     dns_tunneling_findings: tuple[DNSTunnelingFinding, ...] = (),
+    udp_traceroute_findings: tuple[UDPTracerouteFinding, ...] = (),
 ) -> Path:
     """Write the analysis results to a JSON file."""
 
@@ -151,6 +166,7 @@ def write_json_report(
             udp_port_scan_findings,
             horizontal_udp_port_scan_findings,
             dns_tunneling_findings,
+            udp_traceroute_findings,
         )
 
         path.write_text(

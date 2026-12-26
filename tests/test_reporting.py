@@ -47,7 +47,8 @@ def test_build_json_report_structure(sample_stats):
 
     assert report["tool"]["name"] == "PCAP-Sherlock"
     assert report["tool"]["version"] == "0.1.0"
-    assert report["report_schema_version"] == "1.4"
+    assert report["report_schema_version"] == "1.5"
+    assert report["informational_activity"]["count"] == 0
     assert report["capture"]["filename"] == "sample.pcap"
     assert report["capture"]["packet_count"] == 1
 
@@ -209,6 +210,38 @@ def test_json_report_includes_udp_port_scan_findings(sample_stats, tmp_path):
     assert item["destination_ports"] == list(range(20, 30))
     assert item["udp_packet_count"] == 10
     assert item["duration_seconds"] == 0.9
+
+
+
+def test_json_report_includes_udp_traceroute_as_informational_activity(
+    sample_stats,
+):
+    from pcap_sherlock.detectors.udp_scan import UDPTracerouteFinding
+
+    finding = UDPTracerouteFinding(
+        source_ip="192.0.2.10",
+        destination_ip="192.0.2.50",
+        destination_ports=tuple(range(33434, 33444)),
+        udp_packet_count=10,
+        first_seen="2023-11-14T22:13:20+00:00",
+        last_seen="2023-11-14T22:13:20.9+00:00",
+        duration_seconds=0.9,
+        hop_limits=tuple(range(1, 11)),
+        time_exceeded_responses=0,
+    )
+
+    report = build_json_report(
+        sample_stats,
+        udp_traceroute_findings=(finding,),
+    )
+
+    assert report["findings"]["count"] == 0
+    assert report["informational_activity"]["count"] == 1
+    item = report["informational_activity"]["items"][0]
+    assert item["type"] == "udp_traceroute_activity"
+    assert item["destination_ports"] == tuple(range(33434, 33444))
+    assert item["hop_limits"] == tuple(range(1, 11))
+
 
 def test_write_json_report_does_not_overwrite_capture(
     sample_stats, tmp_path

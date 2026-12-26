@@ -60,6 +60,7 @@ class UDPProbe:
     destination_port: int
     timestamp: Decimal
     packet_time: str
+    hop_limit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +93,7 @@ class DNSResponse:
 
 @dataclass(frozen=True, slots=True)
 class ICMPPacket:
-    """Compact ICMP Destination Unreachable record."""
+    """Compact ICMP error record containing a quoted packet, when available."""
 
     protocol: str
     icmp_type: int
@@ -493,6 +494,19 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                         "Packet timestamp is unavailable"
                                     )
                                 timestamp_value, packet_time = timestamp
+                                hop_limit_field = (
+                                    getattr(ip_info, "ttl", None)
+                                    if "IPv4" in aliases
+                                    else getattr(ip_info, "limit", None)
+                                )
+                                if hasattr(hop_limit_field, "total_seconds"):
+                                    hop_limit = int(
+                                        hop_limit_field.total_seconds()
+                                    )
+                                else:
+                                    hop_limit = _numeric_protocol_field(
+                                        hop_limit_field
+                                    )
                                 udp_probes.append(
                                     UDPProbe(
                                         source_ip=src_ip,
@@ -501,6 +515,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                         destination_port=dst_port,
                                         timestamp=timestamp_value,
                                         packet_time=packet_time,
+                                        hop_limit=hop_limit,
                                     )
                                 )
 
@@ -588,19 +603,19 @@ def load_capture(file_path: str | Path) -> CaptureData:
                     ] += 1
 
                     icmp_layer = None
-                    expected_icmp_type = None
+                    expected_icmp_types: tuple[int, ...] = ()
 
                     if "ICMPv4" in aliases:
                         icmp_layer = "ICMPv4"
-                        expected_icmp_type = 3
+                        expected_icmp_types = (3, 11)
                         icmp_protocol = "ICMPv4"
                     elif "ICMP" in aliases:
                         icmp_layer = "ICMP"
-                        expected_icmp_type = 3
+                        expected_icmp_types = (3, 11)
                         icmp_protocol = "ICMPv4"
                     elif "ICMPv6" in aliases:
                         icmp_layer = "ICMPv6"
-                        expected_icmp_type = 1
+                        expected_icmp_types = (1, 3)
                         icmp_protocol = "ICMPv6"
 
                     if icmp_layer is not None:
@@ -610,7 +625,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                         quoted_data = getattr(icmp_info, "data", None)
 
                         if (
-                            icmp_type == expected_icmp_type
+                            icmp_type in expected_icmp_types
                             and icmp_code is not None
                             and isinstance(
                                 quoted_data,

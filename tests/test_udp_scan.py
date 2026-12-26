@@ -7,7 +7,7 @@ import pytest
 from pcap_sherlock.capture import load_capture
 
 
-def build_udp_packet(src_ip, dst_ip, src_port, dst_port, packet_id):
+def build_udp_packet(src_ip, dst_ip, src_port, dst_port, packet_id, ttl=64):
     """Build an Ethernet/IPv4/UDP packet."""
 
     udp_length = 8
@@ -29,7 +29,7 @@ def build_udp_packet(src_ip, dst_ip, src_port, dst_port, packet_id):
         ip_length,
         packet_id,
         0x4000,
-        64,
+        ttl,
         17,
         0,
         socket.inet_aton(src_ip),
@@ -58,7 +58,8 @@ def create_udp_capture(tmp_path, packet_specs):
     records = []
 
     for index, spec in enumerate(packet_specs, start=1):
-        src_ip, dst_ip, src_port, dst_port, timestamp_us = spec
+        src_ip, dst_ip, src_port, dst_port, timestamp_us, *extra = spec
+        ttl = extra[0] if extra else 64
 
         packet = build_udp_packet(
             src_ip,
@@ -66,6 +67,7 @@ def create_udp_capture(tmp_path, packet_specs):
             src_port,
             dst_port,
             index,
+            ttl=ttl,
         )
 
         seconds, microseconds = divmod(timestamp_us, 1_000_000)
@@ -85,7 +87,7 @@ def create_udp_capture(tmp_path, packet_specs):
 
     return path
 
-def build_ipv6_udp_packet(src_ip, dst_ip, src_port, dst_port):
+def build_ipv6_udp_packet(src_ip, dst_ip, src_port, dst_port, hop_limit=64):
     """Build an Ethernet/IPv6/UDP packet."""
 
     udp_length = 8
@@ -103,7 +105,7 @@ def build_ipv6_udp_packet(src_ip, dst_ip, src_port, dst_port):
         6 << 28,
         len(udp),
         17,
-        64,
+        hop_limit,
         socket.inet_pton(socket.AF_INET6, src_ip),
         socket.inet_pton(socket.AF_INET6, dst_ip),
     )
@@ -129,12 +131,16 @@ def create_ipv6_udp_capture(tmp_path, packet_specs):
 
     records = []
 
-    for src_ip, dst_ip, src_port, dst_port, timestamp_us in packet_specs:
+    for (
+        src_ip, dst_ip, src_port, dst_port, timestamp_us, *extra
+    ) in packet_specs:
+        hop_limit = extra[0] if extra else 64
         packet = build_ipv6_udp_packet(
             src_ip,
             dst_ip,
             src_port,
             dst_port,
+            hop_limit=hop_limit,
         )
 
         seconds, microseconds = divmod(timestamp_us, 1_000_000)
@@ -181,6 +187,7 @@ def test_load_capture_reads_udp_packets(tmp_path):
     assert probe.destination_ip == "192.0.2.50"
     assert probe.source_port == 53000
     assert probe.destination_port == 53
+    assert probe.hop_limit == 64
     assert not hasattr(capture, "extraction")
 
 def test_iter_udp_probes_extracts_packet_details(tmp_path):
@@ -226,6 +233,254 @@ def test_detects_udp_port_scan(tmp_path):
     assert finding.destination_ports == tuple(range(20, 30))
     assert finding.udp_packet_count == 10
     assert finding.duration_seconds == pytest.approx(0.9)
+
+
+def test_detects_traceroute_from_sequential_ports_and_increasing_ttl(
+    tmp_path,
+):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_port_scans,
+        detect_udp_traceroute_activity,
+    )
+
+    packets = [
+        (
+            "192.0.2.10",
+            "192.0.2.50",
+            53000,
+            33434 + index,
+            index * 100_000,
+            index + 1,
+        )
+        for index in range(10)
+    ]
+    capture = load_capture(create_udp_capture(tmp_path, packets))
+
+    traceroute = detect_udp_traceroute_activity(capture)
+
+    assert len(traceroute) == 1
+    assert traceroute[0].destination_ports == tuple(range(33434, 33444))
+    assert traceroute[0].hop_limits == tuple(range(1, 11))
+    assert traceroute[0].time_exceeded_responses == 0
+    assert detect_udp_port_scans(capture) == ()
+
+
+def test_sequential_traceroute_ports_without_hop_evidence_remain_scan(
+    tmp_path,
+):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_port_scans,
+        detect_udp_traceroute_activity,
+    )
+
+    packets = [
+        (
+            "192.0.2.10",
+            "192.0.2.50",
+            53000,
+            33434 + index,
+            index * 100_000,
+            64,
+        )
+        for index in range(10)
+    ]
+    capture = load_capture(create_udp_capture(tmp_path, packets))
+
+    assert detect_udp_traceroute_activity(capture) == ()
+    findings = detect_udp_port_scans(capture)
+    assert len(findings) == 1
+    assert findings[0].destination_ports == tuple(range(33434, 33444))
+
+
+
+def test_detects_ipv6_traceroute_from_increasing_hop_limit(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_port_scans,
+        detect_udp_traceroute_activity,
+    )
+
+    packets = [
+        (
+            "2001:db8::10",
+            "2001:db8::50",
+            53000,
+            33434 + index,
+            index * 100_000,
+            index + 1,
+        )
+        for index in range(10)
+    ]
+    capture = load_capture(create_ipv6_udp_capture(tmp_path, packets))
+
+    traceroute = detect_udp_traceroute_activity(capture)
+
+    assert len(traceroute) == 1
+    assert traceroute[0].hop_limits == tuple(range(1, 11))
+    assert detect_udp_port_scans(capture) == ()
+
+
+def test_correlated_icmp_time_exceeded_classifies_udp_traceroute(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_port_scans,
+        detect_udp_traceroute_activity,
+    )
+
+    packet_specs = [
+        (
+            "192.0.2.10",
+            "192.0.2.50",
+            53000,
+            33434 + index,
+            index * 100_000,
+            64,
+        )
+        for index in range(10)
+    ]
+    udp_frames = [
+        build_udp_packet(
+            *spec[:4],
+            packet_id=index + 1,
+            ttl=spec[5],
+        )
+        for index, spec in enumerate(packet_specs)
+    ]
+    timestamped_frames = [
+        (spec[4], frame)
+        for spec, frame in zip(packet_specs, udp_frames)
+    ]
+    timestamped_frames.extend([
+        (
+            1_500_000,
+            build_ipv4_icmp_unreachable_frame(
+                udp_frames[0],
+                code=0,
+                icmp_type=11,
+            ),
+        ),
+        (
+            1_600_000,
+            build_ipv4_icmp_unreachable_frame(
+                udp_frames[1],
+                code=0,
+                icmp_type=11,
+            ),
+        ),
+    ])
+
+    capture = load_capture(
+        create_capture_from_frames(
+            tmp_path,
+            timestamped_frames,
+            "udp-traceroute-icmp.pcap",
+        )
+    )
+
+    traceroute = detect_udp_traceroute_activity(capture)
+    assert len(traceroute) == 1
+    assert traceroute[0].hop_limits == (64,)
+    assert traceroute[0].time_exceeded_responses == 2
+    assert detect_udp_port_scans(capture) == ()
+
+
+
+def test_icmp_reassembly_timeout_does_not_classify_traceroute(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_port_scans,
+        detect_udp_traceroute_activity,
+    )
+
+    packet_specs = [
+        (
+            "192.0.2.10",
+            "192.0.2.50",
+            53000,
+            33434 + index,
+            index * 100_000,
+            64,
+        )
+        for index in range(10)
+    ]
+    udp_frames = [
+        build_udp_packet(
+            *spec[:4],
+            packet_id=index + 1,
+            ttl=spec[5],
+        )
+        for index, spec in enumerate(packet_specs)
+    ]
+    timestamped_frames = [
+        (spec[4], frame)
+        for spec, frame in zip(packet_specs, udp_frames)
+    ]
+    timestamped_frames.append(
+        (
+            1_500_000,
+            build_ipv4_icmp_unreachable_frame(
+                udp_frames[0],
+                code=1,
+                icmp_type=11,
+            ),
+        )
+    )
+    capture = load_capture(
+        create_capture_from_frames(
+            tmp_path,
+            timestamped_frames,
+            "udp-fragment-timeout.pcap",
+        )
+    )
+
+    assert detect_udp_traceroute_activity(capture) == ()
+    assert len(detect_udp_port_scans(capture)) == 1
+
+
+def test_cli_reports_traceroute_as_informational_activity(
+    monkeypatch, capsys, tmp_path
+):
+    import json
+    import sys
+
+    from pcap_sherlock.cli import main
+
+    packets = [
+        (
+            "192.0.2.10",
+            "192.0.2.50",
+            53000,
+            33434 + index,
+            index * 100_000,
+            index + 1,
+        )
+        for index in range(10)
+    ]
+    capture_path = create_udp_capture(tmp_path, packets)
+    report_path = tmp_path / "udp-traceroute-report.json"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "pcap-sherlock",
+            str(capture_path),
+            "--json-report",
+            str(report_path),
+        ],
+    )
+
+    main()
+    output = capsys.readouterr().out
+
+    assert "Traceroute-like UDP activity" in output
+    assert "Potential UDP port scan" not in output
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["findings"]["count"] == 0
+    assert report["informational_activity"]["count"] == 1
+    assert (
+        report["informational_activity"]["items"][0]["type"]
+        == "udp_traceroute_activity"
+    )
+
 
 def test_udp_scan_ignores_duplicate_ports(tmp_path):
     from pcap_sherlock.detectors.udp_scan import detect_udp_port_scans
@@ -421,7 +676,8 @@ def create_udp_pcapng(tmp_path, packet_specs):
     packet_blocks = []
 
     for index, spec in enumerate(packet_specs, start=1):
-        src_ip, dst_ip, src_port, dst_port, timestamp_us = spec
+        src_ip, dst_ip, src_port, dst_port, timestamp_us, *extra = spec
+        ttl = extra[0] if extra else 64
 
         packet = build_udp_packet(
             src_ip,
@@ -429,6 +685,7 @@ def create_udp_pcapng(tmp_path, packet_specs):
             src_port,
             dst_port,
             index,
+            ttl=ttl,
         )
 
         seconds, microseconds = divmod(timestamp_us, 1_000_000)
@@ -939,11 +1196,12 @@ def build_ipv4_icmp_unreachable_frame(
     source_ip="192.0.2.1",
     destination_ip="192.0.2.10",
     code=3,
+    icmp_type=3,
 ):
-    """Build an IPv4 ICMP Destination Unreachable with a quoted UDP packet."""
+    """Build an IPv4 ICMP error with a quoted UDP packet."""
 
     quoted_ip_packet = quoted_udp_frame[14:]
-    icmp = struct.pack("!BBH4s", 3, code, 0, b"\x00" * 4)
+    icmp = struct.pack("!BBH4s", icmp_type, code, 0, b"\x00" * 4)
     icmp += quoted_ip_packet
 
     ip_header = struct.pack(

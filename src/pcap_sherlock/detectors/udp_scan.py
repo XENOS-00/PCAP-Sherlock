@@ -1,17 +1,20 @@
 """Detect potential UDP port scans."""
 
+from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
 from pcap_sherlock.capture import CaptureData
 from pcap_sherlock.detectors.common import (
+    MAX_ICMP_RESPONSE_DELAY_SECONDS,
     CorrelatedUDPICMPResponse,
     UDPICMPResponse,
     UDPProbe,
     correlate_udp_icmp_responses,
     find_best_scan_window,
     iter_udp_probes,
+    parse_quoted_udp_flow,
     validate_scan_parameters,
 )
 
@@ -31,11 +34,98 @@ class UDPPortScanFinding:
 
 
 @dataclass(frozen=True)
+class UDPTracerouteFinding:
+    """Represent UDP traffic with strong traceroute characteristics."""
+
+    source_ip: str
+    destination_ip: str
+    destination_ports: tuple[int, ...]
+    udp_packet_count: int
+    first_seen: str
+    last_seen: str
+    duration_seconds: float
+    hop_limits: tuple[int, ...]
+    time_exceeded_responses: int
+
+
+@dataclass(frozen=True)
 class UDPScanContext:
     """Shared UDP probes and their ICMP correlations for one capture."""
 
     udp_probes: tuple[UDPProbe, ...]
     icmp_correlations: tuple[CorrelatedUDPICMPResponse, ...]
+    time_exceeded_probe_keys: frozenset[
+        tuple[str, str, int, int, Decimal]
+    ] = frozenset()
+
+
+def _udp_probe_key(
+    probe: UDPProbe,
+) -> tuple[str, str, int, int, Decimal]:
+    return (
+        probe.source_ip,
+        probe.destination_ip,
+        probe.source_port,
+        probe.destination_port,
+        probe.timestamp,
+    )
+
+
+def _correlate_time_exceeded_probes(
+    capture: CaptureData,
+    probes: tuple[UDPProbe, ...],
+) -> frozenset[tuple[str, str, int, int, Decimal]]:
+    """Match ICMP Time Exceeded messages to the UDP probes they quote."""
+
+    probes_by_flow: dict[
+        tuple[str, str, int, int],
+        list[UDPProbe],
+    ] = {}
+    for probe in probes:
+        flow = (
+            probe.source_ip,
+            probe.destination_ip,
+            probe.source_port,
+            probe.destination_port,
+        )
+        probes_by_flow.setdefault(flow, []).append(probe)
+
+    timestamps_by_flow = {}
+    for flow, flow_probes in probes_by_flow.items():
+        flow_probes.sort(key=lambda item: item.timestamp)
+        timestamps_by_flow[flow] = [item.timestamp for item in flow_probes]
+
+    matched = set()
+    for packet in capture.icmp_packets:
+        is_time_exceeded = (
+            packet.protocol == "ICMPv4" and packet.icmp_type == 11
+        ) or (
+            packet.protocol == "ICMPv6" and packet.icmp_type == 3
+        )
+        if not is_time_exceeded or packet.icmp_code != 0:
+            continue
+
+        flow = parse_quoted_udp_flow(packet.data)
+        if flow is None or packet.destination_ip != flow[0]:
+            continue
+
+        flow_probes = probes_by_flow.get(flow)
+        if not flow_probes:
+            continue
+
+        probe_index = bisect_right(
+            timestamps_by_flow[flow],
+            packet.timestamp,
+        ) - 1
+        if probe_index < 0:
+            continue
+
+        probe = flow_probes[probe_index]
+        response_delay = packet.timestamp - probe.timestamp
+        if Decimal("0") <= response_delay <= MAX_ICMP_RESPONSE_DELAY_SECONDS:
+            matched.add(_udp_probe_key(probe))
+
+    return frozenset(matched)
 
 
 def build_udp_scan_context(capture: CaptureData) -> UDPScanContext:
@@ -47,9 +137,14 @@ def build_udp_scan_context(capture: CaptureData) -> UDPScanContext:
         if probes
         else ()
     )
+    time_exceeded_probe_keys = _correlate_time_exceeded_probes(
+        capture,
+        probes,
+    )
     return UDPScanContext(
         udp_probes=probes,
         icmp_correlations=correlations,
+        time_exceeded_probe_keys=time_exceeded_probe_keys,
     )
 
 
@@ -106,6 +201,142 @@ def _responses_for_scan_window(
     return tuple(dict.fromkeys(responses))
 
 
+def _traceroute_evidence(
+    probes: list[UDPProbe],
+    time_exceeded_probe_keys: frozenset[
+        tuple[str, str, int, int, Decimal]
+    ],
+    minimum_unique_ports: int,
+) -> tuple[tuple[int, ...], tuple[int, ...], int] | None:
+    """Return traceroute evidence for one UDP probe window, if strong."""
+
+    ordered = sorted(probes, key=lambda item: item.timestamp)
+    ports_in_order = [probe.destination_port for probe in ordered]
+    unique_ports = tuple(sorted(set(ports_in_order)))
+
+    # Common UDP traceroute implementations allocate sequential destination
+    # ports from this range. The port pattern alone is never sufficient.
+    if (
+        len(unique_ports) < minimum_unique_ports
+        or unique_ports[0] < 33434
+        or unique_ports[-1] > 33534
+        or ports_in_order != sorted(ports_in_order)
+        or any(
+            right - left != 1
+            for left, right in zip(unique_ports, unique_ports[1:])
+        )
+    ):
+        return None
+
+    hop_limits = tuple(
+        probe.hop_limit
+        for probe in ordered
+        if probe.hop_limit is not None
+    )
+    increasing_hop_limit = (
+        len(set(hop_limits)) >= 3
+        and all(
+            left <= right
+            for left, right in zip(hop_limits, hop_limits[1:])
+        )
+        and hop_limits[-1] - hop_limits[0] >= 2
+    )
+
+    time_exceeded_count = sum(
+        _udp_probe_key(probe) in time_exceeded_probe_keys
+        for probe in ordered
+    )
+    if not increasing_hop_limit and time_exceeded_count == 0:
+        return None
+
+    return unique_ports, tuple(sorted(set(hop_limits))), time_exceeded_count
+
+
+def _find_traceroute_finding(
+    probes: list[UDPProbe],
+    minimum_unique_ports: int,
+    window: Decimal,
+    time_exceeded_probe_keys: frozenset[
+        tuple[str, str, int, int, Decimal]
+    ],
+) -> UDPTracerouteFinding | None:
+    """Build an informational traceroute finding for the best scan window."""
+
+    best_result = find_best_scan_window(
+        [
+            (probe.timestamp, probe.destination_port, probe.packet_time)
+            for probe in probes
+        ],
+        minimum_unique_ports,
+        window,
+    )
+    if best_result is None:
+        return None
+
+    _, packet_count, first_seen, last_seen, duration, start, end = best_result
+    window_probes = [
+        probe
+        for probe in probes
+        if start <= probe.timestamp <= end
+    ]
+    evidence = _traceroute_evidence(
+        window_probes,
+        time_exceeded_probe_keys,
+        minimum_unique_ports,
+    )
+    if evidence is None:
+        return None
+
+    ports, hop_limits, time_exceeded_count = evidence
+    return UDPTracerouteFinding(
+        source_ip=window_probes[0].source_ip,
+        destination_ip=window_probes[0].destination_ip,
+        destination_ports=ports,
+        udp_packet_count=packet_count,
+        first_seen=first_seen,
+        last_seen=last_seen,
+        duration_seconds=duration,
+        hop_limits=hop_limits,
+        time_exceeded_responses=time_exceeded_count,
+    )
+
+
+def detect_udp_traceroute_activity(
+    capture: CaptureData,
+    min_unique_ports: int = 10,
+    window_seconds: float = 10.0,
+    *,
+    context: UDPScanContext | None = None,
+) -> tuple[UDPTracerouteFinding, ...]:
+    """Identify UDP traceroute patterns separately from scan findings."""
+
+    window = validate_scan_parameters(
+        min_unique_ports,
+        "min_unique_ports",
+        window_seconds,
+    )
+    scan_context = context or build_udp_scan_context(capture)
+    probes_by_flow: dict[tuple[str, str], list[UDPProbe]] = {}
+    for probe in scan_context.udp_probes:
+        probes_by_flow.setdefault(
+            (probe.source_ip, probe.destination_ip),
+            [],
+        ).append(probe)
+
+    findings = []
+    for _, probes in sorted(probes_by_flow.items()):
+        finding = _find_traceroute_finding(
+            probes,
+            min_unique_ports,
+            window,
+            scan_context.time_exceeded_probe_keys,
+        )
+        if finding is not None:
+            findings.append(finding)
+
+    return tuple(findings)
+
+
 def detect_udp_port_scans(
     capture: CaptureData,
     min_unique_ports: int = 10,
@@ -117,7 +348,8 @@ def detect_udp_port_scans(
 
     UDP has no TCP-style handshake, so this detector counts UDP
     datagrams sent to distinct destination ports within a time window.
-    Findings indicate potential scanning activity, not confirmed attacks.
+    Strong traceroute patterns are reported separately as informational
+    activity rather than as potential port scans.
     """
 
     window = validate_scan_parameters(
@@ -126,40 +358,39 @@ def detect_udp_port_scans(
         window_seconds,
     )
 
-    probes: dict[
-        tuple[str, str],
-        list[tuple[Decimal, int, str]],
-    ] = {}
-
     scan_context = context or build_udp_scan_context(capture)
-    udp_probes = scan_context.udp_probes
-    icmp_correlations = scan_context.icmp_correlations
-
-    for probe in udp_probes:
-        key = (probe.source_ip, probe.destination_ip)
-
-        probes.setdefault(key, []).append(
-            (
-                probe.timestamp,
-                probe.destination_port,
-                probe.packet_time,
-            )
-        )
+    probes_by_flow: dict[tuple[str, str], list[UDPProbe]] = {}
+    for probe in scan_context.udp_probes:
+        probes_by_flow.setdefault(
+            (probe.source_ip, probe.destination_ip),
+            [],
+        ).append(probe)
 
     findings = []
-
-    for (source_ip, destination_ip), packets in sorted(probes.items()):
+    for (source_ip, destination_ip), flow_probes in sorted(
+        probes_by_flow.items()
+    ):
         best_result = find_best_scan_window(
-            packets,
+            [
+                (probe.timestamp, probe.destination_port, probe.packet_time)
+                for probe in flow_probes
+            ],
             min_unique_ports,
             window,
         )
-
         if best_result is None:
             continue
 
-        ports, packet_count, first_seen, last_seen, duration, _, _ = best_result
+        traceroute_finding = _find_traceroute_finding(
+            flow_probes,
+            min_unique_ports,
+            window,
+            scan_context.time_exceeded_probe_keys,
+        )
+        if traceroute_finding is not None:
+            continue
 
+        ports, packet_count, first_seen, last_seen, duration, _, _ = best_result
         findings.append(
             UDPPortScanFinding(
                 source_ip=source_ip,
@@ -170,7 +401,7 @@ def detect_udp_port_scans(
                 last_seen=last_seen,
                 duration_seconds=duration,
                 icmp_responses=_responses_for_scan_window(
-                    icmp_correlations,
+                    scan_context.icmp_correlations,
                     source_ip,
                     first_seen,
                     last_seen,
@@ -181,7 +412,6 @@ def detect_udp_port_scans(
         )
 
     return tuple(findings)
-
 
 
 @dataclass(frozen=True)

@@ -176,7 +176,7 @@ ICMPV6_UNREACHABLE_DESCRIPTIONS = {
 MAX_ICMP_RESPONSE_DELAY_SECONDS = Decimal("10")
 
 
-def _parse_quoted_udp_flow(
+def parse_quoted_udp_flow(
     packet: bytes,
 ) -> tuple[str, str, int, int] | None:
     """Extract IP addresses and UDP ports from a quoted IP packet."""
@@ -313,7 +313,7 @@ def correlate_udp_icmp_responses(
         if packet.icmp_type != expected_type:
             continue
 
-        quoted_flow = _parse_quoted_udp_flow(packet.data)
+        quoted_flow = parse_quoted_udp_flow(packet.data)
         if quoted_flow is None:
             continue
 

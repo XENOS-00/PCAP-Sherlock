@@ -538,31 +538,53 @@ def detect_udp_service_fanout_activity(
                     and start <= probe.timestamp <= observation_end
                 )
             ]
-            responses = [
-                probe
-                for probe in scan_context.udp_probes
+            responses_by_host: dict[str, list[UDPProbe]] = {}
+            for response in scan_context.udp_probes:
                 if (
-                    probe.ntp_mode == 4
-                    and probe.ntp_stratum is not None
-                    and 1 <= probe.ntp_stratum <= 15
-                    and probe.source_port == 123
-                    and probe.destination_port == 123
-                )
-            ]
+                    response.ntp_mode == 4
+                    and response.ntp_stratum is not None
+                    and 1 <= response.ntp_stratum <= 15
+                    and response.source_port == 123
+                    and response.destination_port == 123
+                    and response.destination_ip == source_ip
+                ):
+                    responses_by_host.setdefault(
+                        response.source_ip,
+                        [],
+                    ).append(response)
+            for host_responses in responses_by_host.values():
+                host_responses.sort(key=lambda item: item.timestamp)
+
+            response_indexes: dict[str, int] = {}
             matched_exchange_counts: dict[str, int] = {}
-            for request in requests:
-                matched = any(
-                    response.source_ip == request.destination_ip
-                    and response.destination_ip == request.source_ip
-                    and Decimal("0")
-                    <= response.timestamp - request.timestamp
-                    <= max_response_delay
-                    for response in responses
+            for request in sorted(requests, key=lambda item: item.timestamp):
+                host_responses = responses_by_host.get(
+                    request.destination_ip,
+                    [],
                 )
-                if matched:
+                response_index = response_indexes.get(
+                    request.destination_ip,
+                    0,
+                )
+                while (
+                    response_index < len(host_responses)
+                    and host_responses[response_index].timestamp < request.timestamp
+                ):
+                    response_index += 1
+
+                if response_index >= len(host_responses):
+                    response_indexes[request.destination_ip] = response_index
+                    continue
+
+                response = host_responses[response_index]
+                response_delay = response.timestamp - request.timestamp
+                if Decimal("0") <= response_delay <= max_response_delay:
                     matched_exchange_counts[request.destination_ip] = (
                         matched_exchange_counts.get(request.destination_ip, 0) + 1
                     )
+                    response_index += 1
+
+                response_indexes[request.destination_ip] = response_index
 
             # A single response can also be produced by an NTP service scan.
             # Require repeated successful polling of the same peers before

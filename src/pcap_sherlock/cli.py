@@ -59,6 +59,25 @@ def _format_dns_query_types(query_types: tuple[int, ...]) -> str:
     return ", ".join(formatted)
 
 
+_DNS_RESPONSE_CODE_NAMES = {
+    0: "NOERROR",
+    1: "FORMERR",
+    2: "SERVFAIL",
+    3: "NXDOMAIN",
+    4: "NOTIMP",
+    5: "REFUSED",
+}
+
+
+def _format_dns_response_codes(response_code_counts: tuple[tuple[int, int], ...]) -> str:
+    """Format captured DNS response codes and their counts."""
+
+    return ", ".join(
+        f"{_DNS_RESPONSE_CODE_NAMES.get(code, f'RCODE{code}')} ({code}): {count}"
+        for code, count in response_code_counts
+    )
+
+
 def _format_udp_endpoint(address: str, port: int) -> str:
     """Format an IPv4 or IPv6 UDP endpoint."""
 
@@ -297,6 +316,15 @@ def main() -> None:
         print(f"  Average label entropy: {finding.average_label_entropy:.3f} bits/character")
         print(f"  Label length min/avg/max: {finding.minimum_label_length} / {finding.average_label_length:.1f} / {finding.max_label_length}")
         print(f"  Query type diversity:  {len(finding.query_types)} unique type(s)")
+        print(f"  DNS responses matched: {finding.matched_response_count}/{finding.query_count}")
+        print(f"  Response-match ratio:  {finding.response_match_ratio:.3f}")
+        if finding.response_code_counts:
+            print(f"  DNS response codes:    {_format_dns_response_codes(finding.response_code_counts)}")
+            print(f"  Average answer records: {finding.average_response_answer_count:.3f}")
+            print(f"  Median response latency: {finding.median_response_latency_ms:.3f} ms")
+        else:
+            print("  DNS response metadata: no matching responses captured")
+        print("  Response caveat: unmatched queries can result from capture loss or asymmetric visibility.")
         print(f"  Resolver IPs:          {', '.join(finding.resolver_ips)}")
         print(f"  Query types:           {_format_dns_query_types(finding.query_types)}")
         print(f"  First seen:            {finding.first_seen}")

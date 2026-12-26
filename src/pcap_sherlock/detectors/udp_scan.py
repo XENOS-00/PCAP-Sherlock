@@ -525,6 +525,7 @@ def detect_udp_service_fanout_activity(
                 "from most destinations."
             )
         else:
+            observation_end = end + Decimal("15")
             requests = [
                 probe
                 for probe in scan_context.udp_probes
@@ -534,7 +535,7 @@ def detect_udp_service_fanout_activity(
                     and probe.destination_port == 123
                     and probe.source_port == 123
                     and probe.ntp_mode == 3
-                    and start <= probe.timestamp <= end
+                    and start <= probe.timestamp <= observation_end
                 )
             ]
             responses = [
@@ -548,6 +549,7 @@ def detect_udp_service_fanout_activity(
                     and probe.destination_port == 123
                 )
             ]
+            matched_exchange_counts: dict[str, int] = {}
             for request in requests:
                 matched = any(
                     response.source_ip == request.destination_ip
@@ -558,12 +560,23 @@ def detect_udp_service_fanout_activity(
                     for response in responses
                 )
                 if matched:
-                    matched_hosts.add(request.destination_ip)
+                    matched_exchange_counts[request.destination_ip] = (
+                        matched_exchange_counts.get(request.destination_ip, 0) + 1
+                    )
+
+            # A single response can also be produced by an NTP service scan.
+            # Require repeated successful polling of the same peers before
+            # treating broad NTP fan-out as routine client synchronization.
+            matched_hosts = {
+                host
+                for host, exchange_count in matched_exchange_counts.items()
+                if exchange_count >= 2
+            }
 
             service = "NTP client synchronization"
             evidence = (
-                "NTP client-mode requests received valid server-mode "
-                "responses from most destinations."
+                "Repeated NTP client-mode requests received valid server-mode "
+                "responses from most of the same destinations."
             )
 
         match_ratio = len(matched_hosts) / len(hosts)

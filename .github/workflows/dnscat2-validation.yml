@@ -9,6 +9,7 @@ on:
       - "pyproject.toml"
       - "src/pcap_sherlock/capture.py"
       - "src/pcap_sherlock/detectors/dns_tunneling.py"
+      - "src/pcap_sherlock/dns_baseline.py"
       - "src/pcap_sherlock/detectors/udp_scan.py"
   workflow_dispatch:
 
@@ -370,6 +371,17 @@ jobs:
               ),
           )
           PY
+
+      - name: Profile DNS feature distributions
+        run: |
+          python -m pcap_sherlock.dns_baseline \
+            --capture wireshark-training=/tmp/pcap-sherlock-benign/dns.cap \
+            --capture ctu-normal-4=validation-artifacts/stratosphere-benign/ctu-normal-4-only-dns.pcap \
+            --capture ctu-normal-6=validation-artifacts/stratosphere-benign/ctu-normal-6-filtered-only-dns.pcap \
+            --capture cloudflare-normal-00000=validation-artifacts/cloudflare-normal/normal_00000_20230805150331.pcap \
+            --capture cloudflare-normal-00045=validation-artifacts/cloudflare-normal/normal_00045_20230806121741.pcap \
+            --capture dnscat2-positive=validation-artifacts/dnscat2-1hr.pcap \
+            --output validation-artifacts/dns-feature-baseline.json
 
       - name: Upload validation reports
         if: always()

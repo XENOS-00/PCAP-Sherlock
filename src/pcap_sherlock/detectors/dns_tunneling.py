@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from math import log2
+from statistics import mean, median, pstdev
 
 import tldextract
 
@@ -31,7 +32,12 @@ class DNSTunnelingFinding:
     first_seen: str
     last_seen: str
     duration_seconds: float
+    queries_per_second: float | None
+    median_inter_query_interval_ms: float | None
+    inter_query_interval_cv: float | None
     average_label_entropy: float
+    minimum_label_length: int
+    average_label_length: float
     max_label_length: int
     sample_queries: tuple[str, ...]
 
@@ -233,6 +239,18 @@ def detect_dns_tunneling(
             dict.fromkeys(item.query.query_name for item in selected)
         )[:5]
 
+        # These metrics describe the observed query burst. They are not
+        # calibrated confidence scores and must not be treated as proof.
+        intervals_ms = [
+            float(
+                (current.query.timestamp - previous.query.timestamp)
+                * Decimal(1000)
+            )
+            for previous, current in zip(selected, selected[1:])
+        ]
+        mean_interval_ms = mean(intervals_ms) if intervals_ms else None
+        label_lengths = [len(label) for label in label_entropy]
+
         findings.append(
             DNSTunnelingFinding(
                 source_ip=source_ip,
@@ -248,12 +266,25 @@ def detect_dns_tunneling(
                 first_seen=selected[0].query.packet_time,
                 last_seen=selected[-1].query.packet_time,
                 duration_seconds=float(duration),
+                queries_per_second=(
+                    round(len(selected) / float(duration), 3)
+                    if duration > 0 else None
+                ),
+                median_inter_query_interval_ms=(
+                    round(median(intervals_ms), 3)
+                    if intervals_ms else None
+                ),
+                inter_query_interval_cv=(
+                    round(pstdev(intervals_ms) / mean_interval_ms, 3)
+                    if mean_interval_ms is not None and mean_interval_ms > 0
+                    else None
+                ),
                 average_label_entropy=round(
                     sum(label_entropy.values()) / len(label_entropy), 3
                 ),
-                max_label_length=max(
-                    len(label) for label in label_entropy
-                ),
+                minimum_label_length=min(label_lengths),
+                average_label_length=round(mean(label_lengths), 3),
+                max_label_length=max(label_lengths),
                 sample_queries=sample_queries,
             )
         )

@@ -292,6 +292,33 @@ def test_sequential_traceroute_ports_without_hop_evidence_remain_scan(
     assert findings[0].destination_ports == tuple(range(33434, 33444))
 
 
+
+def test_detects_ipv6_traceroute_from_increasing_hop_limit(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_port_scans,
+        detect_udp_traceroute_activity,
+    )
+
+    packets = [
+        (
+            "2001:db8::10",
+            "2001:db8::50",
+            53000,
+            33434 + index,
+            index * 100_000,
+            index + 1,
+        )
+        for index in range(10)
+    ]
+    capture = load_capture(create_ipv6_udp_capture(tmp_path, packets))
+
+    traceroute = detect_udp_traceroute_activity(capture)
+
+    assert len(traceroute) == 1
+    assert traceroute[0].hop_limits == tuple(range(1, 11))
+    assert detect_udp_port_scans(capture) == ()
+
+
 def test_correlated_icmp_time_exceeded_classifies_udp_traceroute(tmp_path):
     from pcap_sherlock.detectors.udp_scan import (
         detect_udp_port_scans,

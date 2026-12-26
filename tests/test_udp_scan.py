@@ -377,7 +377,7 @@ def test_correlated_icmp_time_exceeded_classifies_udp_traceroute(tmp_path):
 
     traceroute = detect_udp_traceroute_activity(capture)
     assert len(traceroute) == 1
-    assert traceroute[0].hop_limits == ()
+    assert traceroute[0].hop_limits == (64,)
     assert traceroute[0].time_exceeded_responses == 2
     assert detect_udp_port_scans(capture) == ()
 

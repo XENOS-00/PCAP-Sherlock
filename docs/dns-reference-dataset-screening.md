@@ -16,17 +16,27 @@ A candidate should have:
 
 A capture is not called benign merely because it contains ordinary-looking traffic. Mixed backbone traffic, attack-lab captures, and unlabelled traffic must be kept distinct from labelled benign references.
 
-## Best next candidate: CIC-Bell-DNS-EXF-2021
+## Best next candidate: ECU-MALNETT V2 baseline archive
+
+**Source:** [Edith Cowan University repository, ECU-MALNETT V2](https://ro.ecu.edu.au/datasets/164/); related analysis code: [Construct](https://github.com/MatthewGaber/Construct).
+
+The official dataset page lists `baseline.zip` at **3,406 kB** (about 3.4 MB), separately from `Benign.zip` at about 864,618 kB. The dataset describes raw host-level PCAPs captured from systems with Internet access and a baseline-aware labeling method. The public Construct code refers to a baseline capture path named `Baseline/NoSample-Background.pcap`, suggesting the small baseline archive may contain a capture suitable for initial inspection. This is a promising lead, not proof of the archive's contents.
+
+The dataset is licensed under **Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)**. Any use must preserve attribution and remain within the licence's non-commercial terms. This project must not present the source as unrestricted or commercially reusable.
+
+**Status: highest-priority small archive to inspect; not yet part of CI.** The archive bytes could not be retrieved in this screening environment, so its internal manifest, exact PCAP path, actual PCAP size, SHA-256, DNS payload visibility, and suitability as a benign reference remain unverified. The fact that Construct uses a baseline for deriving benign reference sets does not by itself establish that every DNS packet in the archive is a clean benign example. Before CI use, inspect the archive, confirm the capture's provenance and labeling semantics, and run PCAP-Sherlock against it. Avoid downloading the much larger `Benign.zip` unless the small baseline fails and a specific test need justifies it.
+
+## Other promising or limited candidates
+
+### CIC-Bell-DNS-EXF-2021
 
 **Source:** [Canadian Institute for Cybersecurity, University of New Brunswick](https://www.unb.ca/cic/datasets/dns-exf-2021.html), in collaboration with Bell Canada.
 
 The official dataset page reports 270.8 MB of DNS traffic overall. It describes benign traffic generated from Alexa top-one-million domains: a Python script sent HTTP requests to web servers and captured packets with successful responses. Benign domains differed across capture days. The page reports 102.5 MB of benign DNS packets in the original collection and documents a first-day benign-only interval containing 35,636 domains. The dataset also includes light and heavy DNS-exfiltration traffic, so only a verified benign-only capture should be considered for the reference baseline.
 
-The dataset's stated terms permit redistribution and mirroring when the dataset and its associated paper are cited. However, the official download link opens a registration form asking for personal and organization details, and the form returned a server error during this screening. The published page describes the traffic and overall volume, but the individual raw-PCAP manifest, per-file sizes, and SHA-256 values have not yet been verified.
+The dataset's stated terms permit redistribution and mirroring when the dataset and its associated paper are cited. However, the official download link opens a registration form asking for personal and organization details, and the form returned a server error during this screening. The CIC FAQ says it does not provide file-level information for datasets and advises users to contact the original researchers when that metadata is unavailable. The individual raw-PCAP manifest, per-file sizes, and SHA-256 values have not been verified.
 
-**Status: leading candidate; not yet part of CI.** This is a substantially more practical target than the 2.21 GB ETF archive, but 270.8 MB is the overall traffic volume, not a verified benign-only download size. Prefer a separately available first-day benign PCAP if the official download provides one. Do not build CI around the entire archive until the archive layout and download stability are confirmed.
-
-## Other promising or limited candidates
+**Status: secondary candidate; not yet part of CI.** The first-day benign-only capture is conceptually useful, but the download route is currently blocked and no independently verifiable PCAP manifest is available. Do not treat the 270.8 MB total dataset size as the benign-only archive size.
 
 ### ETF IoT Botnet Dataset
 
@@ -56,19 +66,19 @@ A 1,646-byte synthetic capture contains one DNS lookup plus HTTP and ICMP traffi
 
 | Source | What it offers | Decision |
 |---|---|---|
-| [ECU-MALNETT V2](https://ro.ecu.edu.au/datasets/164/) — Edith Cowan University | Real host-level PCAPs and baseline-aware benign/malicious flow labels. The baseline archive is listed at about 3.4 MB; the benign archive is about 864.6 MB. CC BY-NC 4.0. | Worth inspecting after ETF. The benign archive is large; first determine whether the small baseline archive contains suitable labelled PCAPs. Non-commercial terms must be preserved. |
 | [Benign Network Traffic PCAP Dataset for Reproducibility](https://zenodo.org/records/19206234) — University of Málaga | 45 PCAP/PCAPNG runs across Regular, Gamer, and Administrator profiles; 5-, 15-, and 60-minute durations; five repetitions per profile/duration. The single archive is listed at 6.9 GB. | Interesting independent workload set, but not CI-ready: the archive is very large and the public record does not expose an explicit reuse licence in its indexed metadata. A selective sample could be reconsidered only after checking the licence, archive manifest, DNS payload visibility, and individual capture hashes. |
 | [10 Days DNS Network Traffic](https://data.mendeley.com/datasets/zh3wnddzxy/2) — Thapar University | Campus DNS PCAPs representing more than 4,000 active users in peak hours. | **Do not use as-is:** the dataset catalogue explicitly marks it as not anonymized. Exclude unless the data owner provides a suitable anonymized version or permission and privacy review are completed. |
 | [MAWI/WIDE Traffic Archive](https://mawi.wide.ad.jp/mawi/) | Real backbone traffic with prefix-preserving IP anonymization. Some published traces report a 96-byte capture length. | Not suitable for this DNS-question baseline: the short snap length truncates most application payload, and the archive describes a mixture of commodity and research traffic rather than a labelled benign-only corpus. |
 | [CAIDA anonymized Internet traces](https://www.caida.org/catalog/datasets/passive_dataset/) | Large, anonymized backbone traces. | Not suitable for DNS question parsing: CAIDA documents that payloads are removed after the layer-4 headers. |
 | [Active Countermeasures encrypted-DNS comparison](https://www.activecountermeasures.com/malware-of-the-day-encrypted-dns-comparison-detecting-c2-when-you-cant-see-the-queries/) | Full PCAPs from a lab comparing plain DNS, DoH, DoT, and DoQ. | Exclude from the benign baseline: the article identifies a custom DNS C2 simulator and a C2 agent in the lab. It may be useful as a separate malicious/DoH research reference. |
 | [DNS-360 / UFU-Do53-EXF and UFU-DoH-EXF](https://github.com/CborgesUFU/DNS-360-Dataset) | Controlled benign and exfiltration captures for conventional DNS and DoH. | Not a practical CI source: the raw Do53 PCAP archive alone is split across 34 parts of approximately 25 MiB each, the DoH archive is substantially larger, the repository declares no standard open-source licence, and the project documents substantial compute/storage requirements. |
+| [GraphTunnel DNS-Tunnel-Datasets](https://github.com/ggyggy666/DNS-Tunnel-Datasets) | Controlled benign Cloudflare-domain resolution traffic and multiple DNS tunnelling tools; 70 normal PCAP segments are published. | **Not an independent new source for this project:** the existing Cloudflare `normal_00000` and `normal_00045` references in CI come from this same corpus. More segments could add workload coverage within that dataset, but they must not be counted as another institution or independent network cohort. |
 | [PUF DNS anomaly dataset](https://www.sciencedirect.com/science/article/pii/S1877050918308111) | Labeled benign and anomalous DNS flows from Panjab University's campus network. | Useful literature/flow-feature reference, but it is flow-based rather than a directly usable raw-PCAP source. |
 
 ## Research interpretation
 
 The current CI baseline is useful but still concentrated in a small number of sources and workload families. Adding many more captures from the same lab would increase packet counts without necessarily adding independent evidence.
 
-The priority is to validate one genuinely different source with a small, independently retrievable benign-only PCAP. CIC-Bell-DNS-EXF-2021 is the leading candidate because its overall published traffic volume is 270.8 MB and it explicitly describes a benign-only capture day, but its gated download and individual file manifest still need verification. ISOT is a secondary candidate pending ZIP size and reuse terms. ETF remains excluded because its benign archive alone is 2.21 GB. Do not add any candidate to CI until the exact PCAP bytes, DNS payload visibility, provenance, licence, and digest are checked.
+The priority is to inspect ECU-MALNETT V2's 3.4 MB baseline archive, because it may provide a small PCAP from a different institution. This remains only a candidate until the archive is inspected and the capture's benign semantics, DNS payload visibility, licence, and digest are verified. CIC-Bell remains a secondary candidate with a 102.5 MB original benign traffic volume but a currently failing registration download flow and no public file-level manifest. GraphTunnel is already represented by the two Cloudflare domain-sweep segments in CI, so further segments from that corpus add workload coverage but not source independence. ETF remains excluded because its benign archive alone is 2.21 GB. Do not add any candidate to CI until the exact PCAP bytes, DNS payload visibility, provenance, licence, and digest are checked.
 
 No detector thresholds are changed by this screening.

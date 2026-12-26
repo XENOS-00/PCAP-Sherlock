@@ -349,6 +349,8 @@ Both captures are downloaded during CI, verified against pinned SHA-256 digests,
 
 CI also samples two immutable PCAP segments from the [DNS-Tunnel-Datasets research repository](https://github.com/ggyggy666/DNS-Tunnel-Datasets). Its authors describe the `normal` collection as benign DNS traffic sourced from the top one million Cloudflare domains, generated in a simulated network environment, with 2,012,494 records across the dataset. PCAP segments are pinned to an upstream Git commit and verified using their Git blob IDs before analysis. These controlled domain-sweep samples complement, but do not replace, the real-user CTU captures.
 
+The workflow also generates a `dns-feature-baseline.json` artifact from the five benign references and the dnscat2 positive control. It reports percentile distributions for eligible subdomain-label lengths and Shannon entropy, plus candidate-query counts and per-client/registrable-domain burst sizes, query rates, median inter-query intervals, and interval variability. The profiler reads the detector's current default thresholds and grouping rules, while retaining below-threshold windows to show how close benign groups came to the trigger. This is descriptive evidence from a limited reference set, not a calibrated false-positive rate or an automatic threshold-tuning mechanism.
+
 The automated test suite covers:
 
 - PCAP and PCAPNG capture reading.
@@ -361,6 +363,7 @@ The automated test suite covers:
 - Horizontal UDP port-scan detection.
 - Detection thresholds and time windows.
 - DNS query extraction and tunnelling-like burst heuristics.
+- DNS baseline feature distributions and below-threshold burst profiling.
 - CLI behavior.
 - JSON report generation.
 - Capture-format compatibility.

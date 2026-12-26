@@ -123,6 +123,95 @@ class CaptureData:
     dns_responses: tuple[DNSResponse, ...] = ()
 
 
+def _frame_linktype(frame: Any) -> int | None:
+    """Return the link type for a PCAPNG packet's interface, when available."""
+
+    try:
+        interface_id = int(frame.info.interface_id)
+        interface = frame.section_context.interfaces[interface_id]
+        return _numeric_protocol_field(interface.linktype)
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return None
+
+
+def _decode_ethernet_ip(frame: Any, *, mpacket: bool = False) -> tuple[Any | None, tuple[str, ...]]:
+    """Decode IP carried by Ethernet, MPLS, or Ethernet-mPacket frames.
+
+    PyPCAPKit 1.12.1 has no link-type mapping for Ethernet mPackets and does
+    not walk an MPLS label stack to its inner IP packet. The original PCAPNG
+    packet bytes remain available on the frame, so decode only these
+    encapsulations and leave the normal parser responsible for all other
+    protocols.
+    """
+
+    packet = bytes(frame.packet.payload)
+    aliases = ["Ethernet"]
+
+    if mpacket:
+        preamble_length = next(
+            (
+                length
+                for length in (7, 6)
+                if packet.startswith(b"\x55" * length + b"\xd5")
+            ),
+            None,
+        )
+        if preamble_length is None:
+            return None, tuple(aliases)
+        packet = packet[preamble_length + 1:]
+
+    if len(packet) < 14:
+        return None, tuple(aliases)
+
+    ethertype = int.from_bytes(packet[12:14], "big")
+    offset = 14
+
+    while ethertype in (0x8100, 0x88A8, 0x9100):
+        if len(packet) < offset + 4:
+            return None, tuple(aliases)
+        aliases.append("VLAN")
+        ethertype = int.from_bytes(packet[offset + 2:offset + 4], "big")
+        offset += 4
+
+    if ethertype in (0x8847, 0x8848):
+        aliases.append("MPLS")
+        bottom_of_stack = False
+        while offset + 4 <= len(packet):
+            label = int.from_bytes(packet[offset:offset + 4], "big")
+            offset += 4
+            if label & 0x100:
+                bottom_of_stack = True
+                break
+        if not bottom_of_stack:
+            return None, tuple(aliases)
+    elif ethertype not in (0x0800, 0x86DD):
+        if ethertype == 0x0806:
+            aliases.append("ARP")
+        elif ethertype == 0x8035:
+            aliases.append("RARP")
+        return None, tuple(aliases)
+
+    ip_packet = packet[offset:]
+    if not ip_packet:
+        return None, tuple(aliases)
+
+    version = ip_packet[0] >> 4
+    try:
+        if version == 4:
+            from pcapkit.protocols.internet.ipv4.protocol import IPv4
+
+            return IPv4(ip_packet, len(ip_packet)), tuple(aliases)
+        if version == 6:
+            from pcapkit.protocols.internet.ipv6.protocol import IPv6
+
+            return IPv6(ip_packet, len(ip_packet)), tuple(aliases)
+    except Exception:
+        # A malformed inner packet should not make the entire capture unreadable.
+        return None, tuple(aliases)
+
+    return None, tuple(aliases)
+
+
 def _packet_timestamp(frame: Any) -> tuple[Decimal, str] | None:
     """Return a frame timestamp in numeric and display form."""
 
@@ -232,13 +321,42 @@ def load_capture(file_path: str | Path) -> CaptureData:
             ) as extraction:
                 for frame in extraction:
                     packet_count += 1
+                    analysis_frame = frame
                     aliases = frame.protochain.aliases
+                    linktype = _frame_linktype(frame)
+
+                    if linktype == 274 or (
+                        "MPLS" in aliases
+                        and "IPv4" not in aliases
+                        and "IPv6" not in aliases
+                    ):
+                        decoded_frame, encapsulation_aliases = _decode_ethernet_ip(
+                            frame,
+                            mpacket=(linktype == 274),
+                        )
+                        if decoded_frame is not None:
+                            analysis_frame = decoded_frame
+                            aliases = (
+                                *encapsulation_aliases,
+                                *decoded_frame.protochain.aliases,
+                            )
+                        elif linktype == 274:
+                            aliases = encapsulation_aliases
+
                     protocol_counts.update(aliases)
 
                     if "IPv4" in aliases:
-                        ip_info = frame["IP"].info
+                        ip_info = (
+                            analysis_frame.info
+                            if analysis_frame is not frame
+                            else frame["IP"].info
+                        )
                     elif "IPv6" in aliases:
-                        ip_info = frame["IPv6"].info
+                        ip_info = (
+                            analysis_frame.info
+                            if analysis_frame is not frame
+                            else frame["IPv6"].info
+                        )
                     else:
                         continue
 
@@ -256,7 +374,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                     dst_port = None
 
                     if transport is not None:
-                        transport_info = frame[transport].info
+                        transport_info = analysis_frame[transport].info
                         src_port = int(transport_info.srcport.port)
                         dst_port = int(transport_info.dstport.port)
                         source_ports[src_port] += 1
@@ -352,7 +470,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                         flow_state.handshake_completed = True
 
                                     if flow_state.handshake_completed:
-                                        tcp_payload = frame["TCP"].packet.payload
+                                        tcp_payload = analysis_frame["TCP"].packet.payload
                                         if isinstance(
                                             tcp_payload,
                                             (bytes, bytearray, memoryview),
@@ -366,7 +484,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                             # not outbound UDP scan probes.
                             is_dns_response = (
                                 "DNS" in aliases
-                                and bool(frame["DNS"].info.flags.qr)
+                                and bool(analysis_frame["DNS"].info.flags.qr)
                             )
                             if not is_dns_response:
                                 timestamp = _packet_timestamp(frame)
@@ -387,7 +505,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                 )
 
                     if "DNS" in aliases:
-                        dns_info = frame["DNS"].info
+                        dns_info = analysis_frame["DNS"].info
                         timestamp = _packet_timestamp(frame)
                         transaction_id = _numeric_protocol_field(dns_info.id)
                         if timestamp is not None and transaction_id is not None:
@@ -486,7 +604,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                         icmp_protocol = "ICMPv6"
 
                     if icmp_layer is not None:
-                        icmp_info = frame[icmp_layer].info
+                        icmp_info = analysis_frame[icmp_layer].info
                         icmp_type = _numeric_protocol_field(icmp_info.type)
                         icmp_code = _numeric_protocol_field(icmp_info.code)
                         quoted_data = getattr(icmp_info, "data", None)

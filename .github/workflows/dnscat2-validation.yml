@@ -55,6 +55,56 @@ jobs:
             > validation-artifacts/dnscat2-output.txt \
             2> validation-artifacts/dnscat2-diagnostics.txt
 
+      - name: Download and verify benign DNS training sample
+        env:
+          BENIGN_DNS_URL: "https://gitlab.com/wireshark/wireshark/-/wikis/uploads/__moin_import__/attachments/SampleCaptures/dns.cap"
+          EXPECTED_SHA256: "041eeb6f98bb398f1ee8b09651b5b5a84f6a62639f95bf226f9e7b77355d9f28"
+        run: |
+          mkdir -p /tmp/pcap-sherlock-benign
+          curl --fail --location --retry 3 --retry-all-errors \
+            "$BENIGN_DNS_URL" \
+            --output /tmp/pcap-sherlock-benign/dns.cap
+          echo "$EXPECTED_SHA256  /tmp/pcap-sherlock-benign/dns.cap" \
+            | sha256sum --check -
+
+      - name: Analyze benign DNS training sample
+        run: |
+          pcap-sherlock /tmp/pcap-sherlock-benign/dns.cap \
+            --json-report validation-artifacts/wireshark-dns-report.json \
+            > validation-artifacts/wireshark-dns-output.txt \
+            2> validation-artifacts/wireshark-dns-diagnostics.txt
+
+      - name: Assert benign DNS sample is not flagged as tunnelling
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(
+              Path("validation-artifacts/wireshark-dns-report.json").read_text(
+                  encoding="utf-8"
+              )
+          )
+          dns_packets = report["statistics"]["protocol_counts"].get("DNS", 0)
+          assert dns_packets > 0, (
+              "The Wireshark sample did not produce decoded DNS packets."
+          )
+
+          findings = report["findings"]["items"]
+          dns_tunnelling = [
+              item for item in findings
+              if item.get("type") == "dns_tunneling_heuristic"
+          ]
+          assert not dns_tunnelling, (
+              "The benign Wireshark DNS training sample was flagged: "
+              f"{dns_tunnelling}"
+          )
+
+          print("PASS: Wireshark DNS training sample contains decoded DNS traffic.")
+          print(f"  DNS packets: {dns_packets}")
+          print("PASS: no DNS tunnelling heuristic finding was produced.")
+          PY
+
       - name: Assert DNS detection and absence of known UDP false positives
         run: |
           python - <<'PY'

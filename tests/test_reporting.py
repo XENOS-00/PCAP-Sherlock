@@ -47,7 +47,7 @@ def test_build_json_report_structure(sample_stats):
 
     assert report["tool"]["name"] == "PCAP-Sherlock"
     assert report["tool"]["version"] == "0.1.0"
-    assert report["report_schema_version"] == "1.5"
+    assert report["report_schema_version"] == "1.6"
     assert report["informational_activity"]["count"] == 0
     assert report["capture"]["filename"] == "sample.pcap"
     assert report["capture"]["packet_count"] == 1
@@ -298,3 +298,39 @@ def test_write_json_report_does_not_overwrite_capture_through_hardlink(
         write_json_report(stats, report_link)
 
     assert capture_path.read_bytes() == original_content
+
+
+def test_json_report_includes_udp_service_fanout_as_informational(
+    sample_stats,
+):
+    from pcap_sherlock.detectors.udp_scan import UDPServiceFanoutActivity
+
+    activity = UDPServiceFanoutActivity(
+        service="NTP client synchronization",
+        source_ip="192.0.2.10",
+        destination_port=123,
+        destination_ips=tuple(
+            f"198.51.100.{10 + index}"
+            for index in range(10)
+        ),
+        udp_packet_count=10,
+        matched_host_count=10,
+        response_match_ratio=1.0,
+        first_seen="2023-11-14T22:13:20+00:00",
+        last_seen="2023-11-14T22:13:20.9+00:00",
+        duration_seconds=0.9,
+        evidence="Matched NTP client/server exchanges.",
+    )
+
+    report = build_json_report(
+        sample_stats,
+        udp_service_fanout_findings=(activity,),
+    )
+
+    assert report["findings"]["count"] == 0
+    assert report["informational_activity"]["count"] == 1
+    item = report["informational_activity"]["items"][0]
+    assert item["type"] == "udp_service_fanout_activity"
+    assert item["service"] == "NTP client synchronization"
+    assert item["matched_host_count"] == 10
+    assert item["response_match_ratio"] == 1.0

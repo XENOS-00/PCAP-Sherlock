@@ -499,9 +499,14 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                     if "IPv4" in aliases
                                     else getattr(ip_info, "limit", None)
                                 )
-                                hop_limit = _numeric_protocol_field(
-                                    hop_limit_field
-                                )
+                                if hasattr(hop_limit_field, "total_seconds"):
+                                    hop_limit = int(
+                                        hop_limit_field.total_seconds()
+                                    )
+                                else:
+                                    hop_limit = _numeric_protocol_field(
+                                        hop_limit_field
+                                    )
                                 udp_probes.append(
                                     UDPProbe(
                                         source_ip=src_ip,

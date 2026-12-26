@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from pcap_sherlock.capture import CaptureData
 from pcap_sherlock.detectors.common import (
+    MAX_ICMP_RESPONSE_DELAY_SECONDS,
     CorrelatedUDPICMPResponse,
     UDPICMPResponse,
     UDPProbe,
@@ -121,7 +122,7 @@ def _correlate_time_exceeded_probes(
 
         probe = flow_probes[probe_index]
         response_delay = packet.timestamp - probe.timestamp
-        if Decimal("0") <= response_delay <= Decimal("10"):
+        if Decimal("0") <= response_delay <= MAX_ICMP_RESPONSE_DELAY_SECONDS:
             matched.add(_udp_probe_key(probe))
 
     return frozenset(matched)

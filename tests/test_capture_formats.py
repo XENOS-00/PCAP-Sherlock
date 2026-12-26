@@ -1,5 +1,7 @@
 """Tests for PCAP and PCAPNG capture compatibility."""
 
+import socket
+import struct
 import sys
 
 from pathlib import Path
@@ -13,6 +15,126 @@ from pcap_sherlock.cli import main
 
 SAMPLES_DIR = Path(__file__).resolve().parents[1] / "samples"
 PCAPNG_SAMPLE = SAMPLES_DIR / "smoke-test.pcapng"
+
+
+def _pcapng_block(block_type, body):
+    length = 12 + len(body)
+    return (
+        struct.pack("<II", block_type, length)
+        + body
+        + struct.pack("<I", length)
+    )
+
+
+def _build_single_packet_pcapng(linktype, packet):
+    section_header = struct.pack(
+        "<IIIHHqI",
+        0x0A0D0D0A,
+        28,
+        0x1A2B3C4D,
+        1,
+        0,
+        -1,
+        28,
+    )
+    interface = _pcapng_block(
+        1,
+        struct.pack("<HHI", linktype, 0, 65535),
+    )
+
+    timestamp = 1_700_000_000 * 1_000_000
+    packet_padding = b"\x00" * (-len(packet) % 4)
+    packet_block = _pcapng_block(
+        6,
+        struct.pack(
+            "<IIIII",
+            0,
+            timestamp >> 32,
+            timestamp & 0xFFFFFFFF,
+            len(packet),
+            len(packet),
+        )
+        + packet
+        + packet_padding,
+    )
+    return section_header + interface + packet_block
+
+
+def _build_ipv4_tcp_frame(*, mpls=False):
+    tcp = struct.pack(
+        "!HHIIHHHH",
+        49152,
+        443,
+        1000,
+        0,
+        0x5002,
+        64240,
+        0,
+        0,
+    )
+    ipv4 = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45,
+        0,
+        20 + len(tcp),
+        1,
+        0x4000,
+        64,
+        6,
+        0,
+        socket.inet_aton("192.0.2.10"),
+        socket.inet_aton("198.51.100.20"),
+    ) + tcp
+
+    ethertype = b"\x88\x47" if mpls else b"\x08\x00"
+    ethernet = bytes.fromhex("00112233445566778899aabb") + ethertype
+    if mpls:
+        # One MPLS label with the bottom-of-stack bit set.
+        ethernet += struct.pack("!I", 0x000121FE)
+    return ethernet + ipv4
+
+
+@pytest.mark.parametrize(
+    "preamble",
+    [
+        b"\x55" * 7 + b"\xd5",
+        b"\x55" * 6 + b"\xd5",
+    ],
+)
+def test_load_capture_decodes_ethernet_mpacket(tmp_path, preamble):
+    packet = preamble + _build_ipv4_tcp_frame()
+    capture_path = tmp_path / "ethernet-mpacket.pcapng"
+    capture_path.write_bytes(_build_single_packet_pcapng(274, packet))
+
+    capture = load_capture(capture_path)
+
+    assert capture.packet_count == 1
+    assert capture.protocol_counts["Ethernet"] == 1
+    assert capture.protocol_counts["IPv4"] == 1
+    assert capture.protocol_counts["TCP"] == 1
+    assert capture.source_ips == {"192.0.2.10": 1}
+    assert capture.destination_ips == {"198.51.100.20": 1}
+    assert capture.source_ports == {49152: 1}
+    assert capture.destination_ports == {443: 1}
+    assert len(capture.tcp_probes) == 1
+
+
+def test_load_capture_decodes_mpls_inner_ipv4(tmp_path):
+    packet = _build_ipv4_tcp_frame(mpls=True)
+    capture_path = tmp_path / "mpls-traffic.pcapng"
+    capture_path.write_bytes(_build_single_packet_pcapng(1, packet))
+
+    capture = load_capture(capture_path)
+
+    assert capture.packet_count == 1
+    assert capture.protocol_counts["MPLS"] == 1
+    assert capture.protocol_counts["IPv4"] == 1
+    assert capture.protocol_counts["TCP"] == 1
+    assert capture.source_ips == {"192.0.2.10": 1}
+    assert capture.destination_ips == {"198.51.100.20": 1}
+    assert capture.source_ports == {49152: 1}
+    assert capture.destination_ports == {443: 1}
+    assert len(capture.tcp_probes) == 1
 
 
 def test_load_capture_reads_pcapng():

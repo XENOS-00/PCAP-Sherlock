@@ -214,14 +214,40 @@ pcap-sherlock samples/smoke-test.pcap
 pcap-sherlock samples/smoke-test.pcapng
 ```
 
-The tool displays:
+By default, the terminal shows a concise capture overview, protocol counts, and security findings. Detailed sections are opt-in so large captures do not flood the terminal.
 
-- Total packet count.
-- Protocol statistics.
-- Source and destination IP addresses.
-- Source and destination ports.
-- Network conversations.
-- Security findings.
+Use `--show` to choose one or more sections:
+
+| Section | Contents |
+|---|---|
+| `summary` | Capture filename and total packet count |
+| `protocols` | Decoded protocol counts |
+| `hosts` | Source and destination IP statistics |
+| `ports` | Source and destination port statistics |
+| `conversations` | Network conversations |
+| `tcp` | TCP conversations and TCP scan findings |
+| `udp` | UDP conversations, traceroute/service-fanout activity, and UDP scan findings |
+| `dns` | DNS question summary, frequent queried names, and DNS findings |
+| `findings` | All security findings |
+| `all` | Every available section |
+
+Examples:
+
+```bash
+# Only TCP activity
+pcap-sherlock capture.pcapng --show tcp
+
+# Combine TCP and DNS sections
+pcap-sherlock capture.pcapng --show tcp --show dns
+
+# Show host and port statistics
+pcap-sherlock capture.pcapng --show hosts --show ports
+
+# Display every section; 0 removes the row limit
+pcap-sherlock capture.pcapng --show all --limit 0
+```
+
+List sections that contain many rows are limited to 10 entries by default. Use `--limit 25` to show more, or `--limit 0` to show all entries. The selected sections affect terminal display only: all detectors still run, and a JSON report still contains the complete analysis.
 
 ### Generate a JSON Report
 

@@ -86,6 +86,7 @@ def test_profiles_labels_and_candidate_burst_using_detector_thresholds():
     assert profile["detector_findings"] == 1
 
     bursts = profile["candidate_bursts"]
+    assert bursts["groups_one_below_detection_threshold"] == 0
     assert bursts["source_domain_group_count"] == 1
     assert bursts["groups_reaching_detection_threshold"] == 1
     assert bursts["maximum_unique_labels_in_any_group_window"] == 8
@@ -139,5 +140,6 @@ def test_candidate_burst_window_is_limited_to_detector_window():
     bursts = profile["candidate_bursts"]
     assert bursts["window_seconds"] == 60.0
     assert bursts["maximum_unique_labels_in_any_group_window"] == 7
+    assert bursts["groups_one_below_detection_threshold"] == 1
     assert bursts["groups_reaching_detection_threshold"] == 0
     assert profile["detector_findings"] == 0

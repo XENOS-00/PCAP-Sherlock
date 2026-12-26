@@ -125,52 +125,73 @@ All findings represent potentially suspicious behavior, not confirmed malicious 
 ## Requirements
 
 - Python 3.10 or later.
-- pip.
 - Git.
+- pipx (installed once on your system).
 
 ## Installation
 
-Clone the repository:
+PCAP-Sherlock is a command-line application. The recommended installation uses **pipx**, which installs the application and its dependencies and makes the `pcap-sherlock` command available from your terminal. You do not need to create or activate a virtual environment yourself. pipx manages the isolated environment automatically, avoiding conflicts with your system Python.
+
+### 1. Install pipx (one time)
+
+**Kali Linux, Debian, or Ubuntu:**
+
+```bash
+sudo apt update
+sudo apt install -y pipx
+pipx ensurepath
+```
+
+If pipx is already installed, you can skip the package installation. Run `pipx ensurepath` once, then open a new terminal if your PATH was updated.
+
+**Windows:**
+
+```powershell
+py -m pip install --user pipx
+py -m pipx ensurepath
+```
+
+Restart your terminal after setting up the PATH.
+
+**macOS:**
+
+```bash
+brew install pipx
+pipx ensurepath
+```
+
+For other installation methods, see the [official pipx installation guide](https://pipx.pypa.io/stable/how-to/install-pipx.html).
+
+### 2. Clone and install PCAP-Sherlock
 
 ```bash
 git clone https://github.com/XENOS-00/PCAP-Sherlock.git
 cd PCAP-Sherlock
+pipx install .
 ```
 
-Create a virtual environment:
+pipx reads the project dependencies from `pyproject.toml` and installs them automatically. You do not need to install a separate requirements file.
 
-```bash
-python -m venv .venv
-```
-
-Activate it on Linux:
-
-```bash
-source .venv/bin/activate
-```
-
-Install PCAP-Sherlock:
-
-```bash
-python -m pip install .
-```
-
-For development and testing, install the optional development dependencies instead:
-
-```bash
-python -m pip install -e ".[dev]"
-```
-
-Verify the installation:
+### 3. Verify and use
 
 ```bash
 pcap-sherlock --version
+pcap-sherlock --help
 ```
 
-Expected output:
+Expected version output:
 
 ```text
 pcap-sherlock 0.1.0
+```
+
+### Updating an existing clone
+
+After pulling the latest changes, reinstall the local project with:
+
+```bash
+git pull
+pipx install --force .
 ```
 
 ## Usage

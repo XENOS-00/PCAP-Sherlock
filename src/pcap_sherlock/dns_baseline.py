@@ -217,6 +217,9 @@ def analyze_dns_baseline(capture: CaptureData, name: str) -> dict:
     unique_counts = [
         item["unique_label_count"] for item in group_windows
     ]
+    candidate_queries_per_window = [
+        item["candidate_query_count"] for item in group_windows
+    ]
     query_rates = [
         item["queries_per_second"]
         for item in group_windows
@@ -266,7 +269,7 @@ def analyze_dns_baseline(capture: CaptureData, name: str) -> dict:
             "window_seconds": window_seconds,
             "source_domain_group_count": len(group_windows),
             "groups_reaching_detection_threshold": groups_meeting_threshold,
-            "groups_with_at_least_seven_unique_labels": sum(
+            "groups_one_below_detection_threshold": sum(
                 count >= minimum_unique_labels - 1
                 for count in unique_counts
             ),
@@ -274,6 +277,9 @@ def analyze_dns_baseline(capture: CaptureData, name: str) -> dict:
                 max(unique_counts) if unique_counts else 0
             ),
             "unique_labels_per_group_window": _distribution(unique_counts),
+            "candidate_queries_per_group_window": _distribution(
+                candidate_queries_per_window
+            ),
             "queries_per_second_in_group_windows": _distribution(query_rates),
             "median_inter_query_interval_ms": _distribution(
                 median_intervals

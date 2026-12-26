@@ -340,6 +340,13 @@ The GitHub Actions integration workflow checks two external reference captures:
 
 The Wireshark sample is downloaded during CI from the upstream attachment mirror and verified against a pinned SHA-256 digest before analysis. The digest pins the bytes used by this project; it is not an upstream-published checksum. The sample is kept out of the repository and is not treated as a representative production-network baseline.
 
+Two additional labelled benign DNS-only captures from the Stratosphere Malware Capture Facility Project are checked in CI:
+
+- CTU-Normal-4-only-DNS: a 1.9-hour home-network capture with 5,966 packets, filtered to DNS.
+- CTU-Normal-6-filtered: a 4.5-hour university-network capture filtered to DNS.
+
+Both captures are downloaded during CI, verified against pinned SHA-256 digests, analyzed, and checked for decoded DNS traffic and absence of DNS tunnelling heuristic findings. The original PCAP files are not stored in this repository. These are useful labelled test cases, not an exhaustive representation of benign DNS behavior.
+
 The automated test suite covers:
 
 - PCAP and PCAPNG capture reading.

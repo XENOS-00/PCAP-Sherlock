@@ -139,6 +139,15 @@ jobs:
                       "2191941423391a5a6d129869a409997e"
                   ),
               },
+              {
+                  "name": "ctu-normal-12-p2p-only-dns",
+                  "url": (
+                      "https://mcfp.felk.cvut.cz/publicDatasets/"
+                      "CTU-Normal-12/"
+                      "2013-12-17_capture1.only-dns.pcap"
+                  ),
+                  "sha256": None,
+              },
           ]
 
           output_dir = Path("validation-artifacts/stratosphere-benign")
@@ -166,9 +175,11 @@ jobs:
               )
 
               actual_sha256 = hashlib.sha256(pcap_path.read_bytes()).hexdigest()
-              assert actual_sha256 == capture["sha256"], (
-                  f"{capture['name']} SHA-256 mismatch: {actual_sha256}"
-              )
+              if capture["sha256"] is not None:
+                  assert actual_sha256 == capture["sha256"], (
+                      f"{capture['name']} SHA-256 mismatch: {actual_sha256}"
+                  )
+              print(f"  SHA-256: {actual_sha256}")
 
               with stdout_path.open("w", encoding="utf-8") as stdout, stderr_path.open(
                   "w", encoding="utf-8"
@@ -378,6 +389,7 @@ jobs:
             --capture wireshark-training=/tmp/pcap-sherlock-benign/dns.cap \
             --capture ctu-normal-4=validation-artifacts/stratosphere-benign/ctu-normal-4-only-dns.pcap \
             --capture ctu-normal-6=validation-artifacts/stratosphere-benign/ctu-normal-6-filtered-only-dns.pcap \
+            --capture ctu-normal-12-p2p=validation-artifacts/stratosphere-benign/ctu-normal-12-p2p-only-dns.pcap \
             --capture cloudflare-normal-00000=validation-artifacts/cloudflare-normal/normal_00000_20230805150331.pcap \
             --capture cloudflare-normal-00045=validation-artifacts/cloudflare-normal/normal_00045_20230806121741.pcap \
             --capture dnscat2-positive=validation-artifacts/dnscat2-1hr.pcap \

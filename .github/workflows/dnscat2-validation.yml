@@ -1,0 +1,117 @@
+name: DNS tunnelling integration validation
+
+on:
+  push:
+    branches:
+      - feature/initial-pcap-analysis
+    paths:
+      - ".github/workflows/dnscat2-validation.yml"
+      - "pyproject.toml"
+      - "src/pcap_sherlock/capture.py"
+      - "src/pcap_sherlock/detectors/dns_tunneling.py"
+      - "src/pcap_sherlock/detectors/udp_scan.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-dnscat2:
+    name: Validate known dnscat2 capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install PCAP-Sherlock
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install .
+
+      - name: Download and verify reference capture
+        env:
+          CAPTURE_URL: "https://www.dropbox.com/scl/fi/gm9yvhhbghwviz44in1r8/dnscat2_dns_tunneling_1hr.pcap?rlkey=t2w4vejnxc695zg3d1eyzg9f6&dl=1"
+          EXPECTED_SHA256: "b1056baaa15c441aa9fadd23885818db069f3cc5b560dc4f8a184d3494f3d3bd"
+        run: |
+          mkdir -p validation-artifacts
+          curl --fail --location --retry 3 --retry-all-errors \
+            "$CAPTURE_URL" \
+            --output validation-artifacts/dnscat2-1hr.pcap
+          echo "$EXPECTED_SHA256  validation-artifacts/dnscat2-1hr.pcap" \
+            | sha256sum --check -
+
+      - name: Analyze reference capture
+        run: |
+          pcap-sherlock validation-artifacts/dnscat2-1hr.pcap \
+            --json-report validation-artifacts/dnscat2-report.json \
+            > validation-artifacts/dnscat2-output.txt \
+            2> validation-artifacts/dnscat2-diagnostics.txt
+
+      - name: Assert DNS detection and absence of known UDP false positives
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report_path = Path("validation-artifacts/dnscat2-report.json")
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          findings = report["findings"]["items"]
+
+          dns_findings = [
+              item for item in findings
+              if item.get("type") == "dns_tunneling_heuristic"
+          ]
+          assert len(dns_findings) == 1, (
+              f"Expected exactly one DNS tunnelling heuristic finding; "
+              f"got {len(dns_findings)}"
+          )
+
+          dns = dns_findings[0]
+          assert dns["source_ip"] == "10.20.57.3", dns
+          assert dns["registrable_domain"] == "cisco-update.com", dns
+          assert dns["unique_label_count"] >= 8, dns
+          assert dns["query_count"] >= 8, dns
+
+          known_false_positive_sources = {"10.10.2.21", "10.10.2.22"}
+          known_false_positives = [
+              item for item in findings
+              if item.get("type") == "udp_port_scan"
+              and item.get("source_ip") in known_false_positive_sources
+              and item.get("destination_ip") == "10.20.57.3"
+          ]
+          assert not known_false_positives, (
+              "DNS resolver responses were incorrectly classified as UDP "
+              f"port scans: {known_false_positives}"
+          )
+
+          print("PASS: dnscat2 DNS tunnelling activity detected.")
+          print(f"  Source: {dns['source_ip']}")
+          print(f"  Registrable domain: {dns['registrable_domain']}")
+          print(f"  Queries in selected window: {dns['query_count']}")
+          print(f"  Unique labels: {dns['unique_label_count']}")
+          print("PASS: known DNS-response UDP false positives are absent.")
+          print(
+              "Other findings:",
+              sum(
+                  item.get("type") != "dns_tunneling_heuristic"
+                  for item in findings
+              ),
+          )
+          PY
+
+      - name: Upload validation reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: dnscat2-validation-report
+          path: validation-artifacts/
+          if-no-files-found: warn
+          retention-days: 14

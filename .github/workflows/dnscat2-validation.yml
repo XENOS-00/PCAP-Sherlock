@@ -79,6 +79,12 @@ jobs:
           assert dns["registrable_domain"] == "cisco-update.com", dns
           assert dns["unique_label_count"] >= 8, dns
           assert dns["query_count"] >= 8, dns
+          assert 0 <= dns["matched_response_count"] <= dns["query_count"], dns
+          assert 0.0 <= dns["response_match_ratio"] <= 1.0, dns
+          expected_ratio = round(
+              dns["matched_response_count"] / dns["query_count"], 3
+          )
+          assert dns["response_match_ratio"] == expected_ratio, dns
 
           known_false_positive_sources = {"10.10.2.21", "10.10.2.22"}
           known_false_positives = [
@@ -97,6 +103,11 @@ jobs:
           print(f"  Registrable domain: {dns['registrable_domain']}")
           print(f"  Queries in selected window: {dns['query_count']}")
           print(f"  Unique labels: {dns['unique_label_count']}")
+          print(
+              "  Matching DNS responses:",
+              f"{dns['matched_response_count']}/{dns['query_count']}",
+          )
+          print(f"  Response-match ratio: {dns['response_match_ratio']}")
           print("PASS: known DNS-response UDP false positives are absent.")
           print(
               "Other findings:",

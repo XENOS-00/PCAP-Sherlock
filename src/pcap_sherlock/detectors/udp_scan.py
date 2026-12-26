@@ -415,6 +415,23 @@ def detect_udp_port_scans(
 
 
 @dataclass(frozen=True)
+class UDPServiceFanoutActivity:
+    """Represent UDP fan-out supported by matched application responses."""
+
+    service: str
+    source_ip: str
+    destination_port: int
+    destination_ips: tuple[str, ...]
+    udp_packet_count: int
+    matched_host_count: int
+    response_match_ratio: float
+    first_seen: str
+    last_seen: str
+    duration_seconds: float
+    evidence: str
+
+
+@dataclass(frozen=True)
 class HorizontalUDPPortScanFinding:
     """Represent a potential horizontal UDP port scan."""
 
@@ -426,6 +443,202 @@ class HorizontalUDPPortScanFinding:
     last_seen: str
     duration_seconds: float
     icmp_responses: tuple[UDPICMPResponse, ...] = ()
+
+
+def detect_udp_service_fanout_activity(
+    capture: CaptureData,
+    min_unique_hosts: int = 10,
+    window_seconds: float = 10.0,
+    *,
+    context: UDPScanContext | None = None,
+) -> tuple[UDPServiceFanoutActivity, ...]:
+    """Identify DNS/NTP fan-out with matching application-level replies.
+
+    A service port alone is never enough to suppress a scan finding. DNS
+    activity must be non-recursive and match DNS responses by reversed
+    endpoints, transaction ID, question name, and type. NTP activity must
+    match client-mode requests with server-mode replies and valid strata.
+    """
+
+    window = validate_scan_parameters(
+        min_unique_hosts,
+        "min_unique_hosts",
+        window_seconds,
+    )
+    scan_context = context or build_udp_scan_context(capture)
+    probes_by_key: dict[
+        tuple[str, int],
+        list[tuple[Decimal, str, str]],
+    ] = {}
+    for probe in scan_context.udp_probes:
+        probes_by_key.setdefault(
+            (probe.source_ip, probe.destination_port),
+            [],
+        ).append((probe.timestamp, probe.destination_ip, probe.packet_time))
+
+    activities = []
+    max_response_delay = Decimal("5")
+
+    for (source_ip, destination_port), packets in sorted(probes_by_key.items()):
+        if destination_port not in (53, 123):
+            continue
+        best_result = find_best_scan_window(
+            packets,
+            min_unique_hosts,
+            window,
+        )
+        if best_result is None:
+            continue
+
+        hosts, packet_count, first_seen, last_seen, duration, start, end = best_result
+        host_set = set(hosts)
+        matched_hosts: set[str] = set()
+
+        if destination_port == 53:
+            authoritative_hosts: set[str] = set()
+            for query in capture.dns_queries:
+                if (
+                    query.source_ip != source_ip
+                    or query.destination_ip not in host_set
+                    or not start <= query.timestamp <= end
+                    or query.recursion_desired is not False
+                    or query.transaction_id is None
+                ):
+                    continue
+
+                matching_responses = [
+                    response
+                    for response in capture.dns_responses
+                    if (
+                        response.source_ip == query.destination_ip
+                        and response.destination_ip == query.source_ip
+                        and response.transaction_id == query.transaction_id
+                        and response.query_name == query.query_name
+                        and response.query_type == query.query_type
+                        and response.response_code in (0, 3)
+                        and Decimal("0")
+                        <= response.timestamp - query.timestamp
+                        <= max_response_delay
+                    )
+                ]
+                if matching_responses:
+                    matched_hosts.add(query.destination_ip)
+                    if any(
+                        response.authoritative is True
+                        for response in matching_responses
+                    ):
+                        authoritative_hosts.add(query.destination_ip)
+
+            # Iterative resolution should reach authoritative servers, not
+            # merely receive arbitrary replies on UDP/53.
+            if len(authoritative_hosts) < (len(hosts) + 1) // 2:
+                continue
+
+            service = "DNS iterative resolution"
+            evidence = (
+                "Non-recursive DNS queries received matching NOERROR/NXDOMAIN "
+                f"responses from {len(matched_hosts)}/{len(hosts)} destinations, "
+                f"including authoritative answers from "
+                f"{len(authoritative_hosts)}/{len(hosts)} destinations."
+            )
+        else:
+            observation_end = end + Decimal("15")
+            requests = [
+                probe
+                for probe in scan_context.udp_probes
+                if (
+                    probe.source_ip == source_ip
+                    and probe.destination_ip in host_set
+                    and probe.destination_port == 123
+                    and probe.source_port == 123
+                    and probe.ntp_mode == 3
+                    and start <= probe.timestamp <= observation_end
+                )
+            ]
+            responses_by_host: dict[str, list[UDPProbe]] = {}
+            for response in scan_context.udp_probes:
+                if (
+                    response.ntp_mode == 4
+                    and response.ntp_stratum is not None
+                    and 1 <= response.ntp_stratum <= 15
+                    and response.source_port == 123
+                    and response.destination_port == 123
+                    and response.destination_ip == source_ip
+                ):
+                    responses_by_host.setdefault(
+                        response.source_ip,
+                        [],
+                    ).append(response)
+            for host_responses in responses_by_host.values():
+                host_responses.sort(key=lambda item: item.timestamp)
+
+            response_indexes: dict[str, int] = {}
+            matched_exchange_counts: dict[str, int] = {}
+            for request in sorted(requests, key=lambda item: item.timestamp):
+                host_responses = responses_by_host.get(
+                    request.destination_ip,
+                    [],
+                )
+                response_index = response_indexes.get(
+                    request.destination_ip,
+                    0,
+                )
+                while (
+                    response_index < len(host_responses)
+                    and host_responses[response_index].timestamp < request.timestamp
+                ):
+                    response_index += 1
+
+                if response_index >= len(host_responses):
+                    response_indexes[request.destination_ip] = response_index
+                    continue
+
+                response = host_responses[response_index]
+                response_delay = response.timestamp - request.timestamp
+                if Decimal("0") <= response_delay <= max_response_delay:
+                    matched_exchange_counts[request.destination_ip] = (
+                        matched_exchange_counts.get(request.destination_ip, 0) + 1
+                    )
+                    response_index += 1
+
+                response_indexes[request.destination_ip] = response_index
+
+            # A single response can also be produced by an NTP service scan.
+            # Require repeated successful polling of the same peers before
+            # treating broad NTP fan-out as routine client synchronization.
+            matched_hosts = {
+                host
+                for host, exchange_count in matched_exchange_counts.items()
+                if exchange_count >= 2
+            }
+
+            service = "NTP client synchronization"
+            evidence = (
+                "Repeated NTP client-mode requests received valid server-mode "
+                "responses from most of the same destinations."
+            )
+
+        match_ratio = len(matched_hosts) / len(hosts)
+        if match_ratio < 0.8:
+            continue
+
+        activities.append(
+            UDPServiceFanoutActivity(
+                service=service,
+                source_ip=source_ip,
+                destination_port=destination_port,
+                destination_ips=hosts,
+                udp_packet_count=packet_count,
+                matched_host_count=len(matched_hosts),
+                response_match_ratio=match_ratio,
+                first_seen=first_seen,
+                last_seen=last_seen,
+                duration_seconds=duration,
+                evidence=evidence,
+            )
+        )
+
+    return tuple(activities)
 
 
 def detect_udp_horizontal_port_scans(
@@ -455,6 +668,15 @@ def detect_udp_horizontal_port_scans(
     scan_context = context or build_udp_scan_context(capture)
     udp_probes = scan_context.udp_probes
     icmp_correlations = scan_context.icmp_correlations
+    service_activity_keys = {
+        (activity.source_ip, activity.destination_port)
+        for activity in detect_udp_service_fanout_activity(
+            capture,
+            min_unique_hosts=min_unique_hosts,
+            window_seconds=window_seconds,
+            context=scan_context,
+        )
+    }
 
     for probe in udp_probes:
         key = (probe.source_ip, probe.destination_port)
@@ -465,6 +687,9 @@ def detect_udp_horizontal_port_scans(
     findings = []
 
     for (source_ip, destination_port), packets in sorted(probes.items()):
+        if (source_ip, destination_port) in service_activity_keys:
+            continue
+
         best_result = find_best_scan_window(
             packets,
             min_unique_hosts,

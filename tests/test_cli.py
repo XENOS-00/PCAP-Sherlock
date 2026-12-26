@@ -87,11 +87,11 @@ def test_cli_all_sections_displays_full_analysis(monkeypatch, capsys):
 
 
 def test_cli_handles_missing_file(monkeypatch, capsys):
-    _run_cli(monkeypatch, "missing-file.pcap")
+    with pytest.raises(SystemExit) as exc:
+        _run_cli(monkeypatch, "missing-file.pcap")
 
-    output = capsys.readouterr()
-    assert output.out == ""
-    assert "Capture file not found" in output.err
+    assert exc.value.code == 2
+    assert "Capture file not found" in capsys.readouterr().err
 
 
 def test_cli_displays_help_without_input(monkeypatch, capsys):
@@ -129,7 +129,9 @@ def test_cli_writes_complete_json_report(monkeypatch, capsys, tmp_path, option):
 
     assert report["tool"]["name"] == "PCAP-Sherlock"
     assert report["capture"]["packet_count"] == 1
-    assert "traffic_statistics" in report
+    assert "statistics" in report
+    assert "findings" in report
+    assert "informational_activity" in report
 
 
 def test_cli_rejects_negative_limit(monkeypatch, capsys):

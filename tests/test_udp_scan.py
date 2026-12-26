@@ -1625,6 +1625,16 @@ def test_dns_iterative_fanout_requires_correlated_nonrecursive_responses(
     assert activities[0].response_match_ratio == 1.0
     assert detect_udp_horizontal_port_scans(capture) == ()
 
+    non_authoritative_capture = replace(
+        capture,
+        dns_responses=tuple(
+            replace(response, authoritative=False)
+            for response in capture.dns_responses
+        ),
+    )
+    assert detect_udp_service_fanout_activity(non_authoritative_capture) == ()
+    assert len(detect_udp_horizontal_port_scans(non_authoritative_capture)) == 1
+
     # Recursive client queries, or non-recursive queries without matching
     # replies, remain eligible for the horizontal-scan detector.
     recursive_capture = replace(
@@ -1697,6 +1707,13 @@ def test_ntp_fanout_requires_valid_client_server_exchanges(tmp_path):
         for probe in requests
     )
     capture = replace(capture, udp_probes=requests + responses)
+
+    single_round_capture = replace(
+        capture,
+        udp_probes=first_round + responses[:len(first_round)],
+    )
+    assert detect_udp_service_fanout_activity(single_round_capture) == ()
+    assert len(detect_udp_horizontal_port_scans(single_round_capture)) == 1
 
     activities = detect_udp_service_fanout_activity(capture)
     assert len(activities) == 1

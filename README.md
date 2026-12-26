@@ -4,7 +4,7 @@
 
 It provides a command-line interface for analyzing captured network traffic, detecting basic network reconnaissance activity, and generating structured JSON reports.
 
-**Project status:** Early Development — v0.1.0
+**Project status:** Initial release — v0.1.1
 
 ## Features
 
@@ -182,7 +182,7 @@ pcap-sherlock --help
 Expected version output:
 
 ```text
-pcap-sherlock 0.1.0
+pcap-sherlock 0.1.1
 ```
 
 ### Updating an existing clone

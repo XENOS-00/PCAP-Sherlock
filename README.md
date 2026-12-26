@@ -331,6 +331,15 @@ Run the complete automated test suite:
 pytest -v
 ```
 
+### DNS reference-capture validation
+
+The GitHub Actions integration workflow checks two external reference captures:
+
+- A documented dnscat2 capture to preserve detection of known DNS tunnelling activity.
+- Wireshark's `dns.cap` sample, catalogued as a set of "various DNS lookups", to check that ordinary DNS training traffic does not trigger the DNS tunnelling heuristic.
+
+The Wireshark sample is downloaded during CI from the upstream attachment mirror and verified against a pinned SHA-256 digest before analysis. The digest pins the bytes used by this project; it is not an upstream-published checksum. The sample is kept out of the repository and is not treated as a representative production-network baseline.
+
 The automated test suite covers:
 
 - PCAP and PCAPNG capture reading.

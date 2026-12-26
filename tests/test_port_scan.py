@@ -205,6 +205,35 @@ def syn_probe(port, timestamp_us):
     )
 
 
+def test_untracked_tcp_packets_skip_timestamp_conversion(
+    monkeypatch, tmp_path
+):
+    import pcap_sherlock.capture as capture_module
+
+    packet = (
+        "192.0.2.10",
+        "192.0.2.50",
+        53000,
+        443,
+        0x10,
+        100_000,
+    )
+    capture_path = create_capture(tmp_path, [packet])
+
+    def unexpected_timestamp(_frame):
+        raise AssertionError("Untracked TCP packets should not need timestamps")
+
+    monkeypatch.setattr(
+        capture_module,
+        "_packet_timestamp",
+        unexpected_timestamp,
+    )
+
+    capture = load_capture(capture_path)
+    assert capture.packet_count == 1
+    assert capture.tcp_probes == ()
+
+
 def test_detects_tcp_syn_port_scan(tmp_path):
     packets = [
         syn_probe(20 + index, index * 100_000)

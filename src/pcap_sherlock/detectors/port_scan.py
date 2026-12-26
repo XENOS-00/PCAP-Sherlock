@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from decimal import Decimal
 
-from pcap_sherlock.capture import CaptureData
+from pcap_sherlock.capture import CaptureData, TCPProbe
 from pcap_sherlock.detectors.common import (
     find_best_scan_window,
     iter_initial_tcp_syn_probes,
@@ -117,25 +117,19 @@ def detect_tcp_horizontal_port_scans(
         window_seconds,
     )
 
-    probes: dict[
-        tuple[str, int],
-        list[tuple[Decimal, str, str]],
-    ] = {}
+    probes: dict[tuple[str, int], list[TCPProbe]] = {}
 
     for probe in iter_initial_tcp_syn_probes(capture):
         key = (probe.source_ip, probe.destination_port)
-
-        probes.setdefault(key, []).append(
-            (
-                probe.timestamp,
-                probe.destination_ip,
-                probe.packet_time,
-            )
-        )
+        probes.setdefault(key, []).append(probe)
 
     findings = []
 
-    for (source_ip, destination_port), packets in sorted(probes.items()):
+    for (source_ip, destination_port), group_probes in sorted(probes.items()):
+        packets = [
+            (probe.timestamp, probe.destination_ip, probe.packet_time)
+            for probe in group_probes
+        ]
         best_result = find_best_scan_window(
             packets,
             min_unique_hosts,
@@ -155,15 +149,14 @@ def detect_tcp_horizontal_port_scans(
             window_end,
         ) = best_result
 
-        flows = {}
-        for probe in iter_initial_tcp_syn_probes(capture):
+        flows = {
+            (probe.destination_ip, probe.source_port): probe
+            for probe in group_probes
             if (
-                probe.source_ip == source_ip
-                and probe.destination_port == destination_port
-                and probe.destination_ip in hosts
+                probe.destination_ip in hosts
                 and window_start <= probe.timestamp <= window_end
-            ):
-                flows[(probe.destination_ip, probe.source_port)] = probe
+            )
+        }
 
         syn_ack_hosts = {
             probe.destination_ip

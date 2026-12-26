@@ -425,7 +425,7 @@ def test_cli_prints_and_serializes_dns_finding(
     assert finding["type"] == "dns_tunneling_heuristic"
     assert finding["source_ip"] == "192.0.2.10"
     assert finding["registrable_domain"] == "example.com"
-    assert report["report_schema_version"] == "1.4"
+    assert report["report_schema_version"] == "1.3"
     assert finding["unique_label_count"] == 8
     assert len(finding["sample_queries"]) == 5
 

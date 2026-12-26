@@ -264,7 +264,6 @@ def load_capture(file_path: str | Path) -> CaptureData:
 
                         if transport == "TCP":
                             flags = transport_info.flags
-                            timestamp = _packet_timestamp(frame)
                             flow_key = (src_ip, dst_ip, src_port, dst_port)
                             reverse_key = (dst_ip, src_ip, dst_port, src_port)
                             flow_state = tcp_flow_states.get(flow_key)
@@ -273,6 +272,20 @@ def load_capture(file_path: str | Path) -> CaptureData:
                             if flow_state is None:
                                 flow_state = tcp_flow_states.get(reverse_key)
                                 is_reverse = flow_state is not None
+
+                            timestamp = (
+                                _packet_timestamp(frame)
+                                if (
+                                    (
+                                        flags.syn
+                                        and not flags.ack
+                                        and not flags.fin
+                                        and not flags.rst
+                                    )
+                                    or flow_state is not None
+                                )
+                                else None
+                            )
 
                             if (
                                 flags.syn

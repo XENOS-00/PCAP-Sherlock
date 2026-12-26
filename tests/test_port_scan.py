@@ -428,9 +428,9 @@ def test_detects_horizontal_tcp_syn_scan(tmp_path):
 def test_horizontal_connection_fanout_is_not_classified_as_syn_scan(tmp_path):
     packets = []
 
-    # Model a busy HTTPS client: 21 initial SYNs to 11 hosts, with 20
-    # complete handshakes followed by application payload.
-    for index in range(21):
+    # Model a busy HTTPS client: 11 initial SYNs to 11 hosts. Ten
+    # complete handshakes and exchange application payload.
+    for index in range(11):
         host = f"192.0.2.{20 + index % 11}"
         source_port = 53000 + index
         timestamp_us = index * 300_000
@@ -444,7 +444,7 @@ def test_horizontal_connection_fanout_is_not_classified_as_syn_scan(tmp_path):
             )
         )
 
-        if index < 20:
+        if index < 10:
             packets.append(
                 (
                     host,
@@ -490,12 +490,12 @@ def test_horizontal_connection_fanout_is_not_classified_as_syn_scan(tmp_path):
 
     assert len(findings) == 1
     finding = findings[0]
-    assert finding.syn_packet_count == 21
+    assert finding.syn_packet_count == 11
     assert len(finding.destination_ips) == 11
-    assert finding.syn_ack_host_count == 11
-    assert finding.handshake_host_count == 11
-    assert finding.payload_host_count == 11
-    assert finding.payload_packet_count == 20
+    assert finding.syn_ack_host_count == 10
+    assert finding.handshake_host_count == 10
+    assert finding.payload_host_count == 10
+    assert finding.payload_packet_count == 10
     assert finding.classification == "connection_fanout"
 
 

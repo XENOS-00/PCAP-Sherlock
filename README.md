@@ -32,7 +32,7 @@ Identifies potential TCP SYN scans based on:
 
 **2. Horizontal TCP SYN Port-Scan Detection**
 
-Identifies a source probing the same TCP destination port across multiple destination hosts within a time window. The finding also reports observed SYN-ACK replies, completed handshakes, and payload-bearing hosts. When most destination hosts complete a handshake and exchange TCP payload, the activity is labelled connection fan-out rather than a SYN scan. This is an evidence-based classification, not proof that the traffic is benign.
+Identifies a source probing the same TCP destination port across multiple destination hosts within a time window. The finding also reports observed SYN-ACK replies, completed handshakes, and payload-bearing hosts. When at least 80% of destination hosts complete a handshake and exchange TCP payload, the activity is labelled connection fan-out rather than a SYN scan. This is an evidence-based classification, not proof that the traffic is benign.
 
 Detection considers:
 

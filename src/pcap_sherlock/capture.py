@@ -561,7 +561,6 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                                     query_name=query_name.rstrip(".").lower(),
                                                     query_type=query_type,
                                                     transaction_id=transaction_id,
-                                                recursion_desired=bool(dns_info.flags.rd),
                                                     response_code=response_code,
                                                     answer_count=answer_count,
                                                     timestamp=timestamp_value,
@@ -585,6 +584,7 @@ def load_capture(file_path: str | Path) -> CaptureData:
                                                 timestamp=timestamp_value,
                                                 packet_time=packet_time,
                                                 transaction_id=transaction_id,
+                                                recursion_desired=bool(dns_info.flags.rd),
                                             )
                                         )
 

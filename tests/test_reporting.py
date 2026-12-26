@@ -239,8 +239,8 @@ def test_json_report_includes_udp_traceroute_as_informational_activity(
     assert report["informational_activity"]["count"] == 1
     item = report["informational_activity"]["items"][0]
     assert item["type"] == "udp_traceroute_activity"
-    assert item["destination_ports"] == list(range(33434, 33444))
-    assert item["hop_limits"] == list(range(1, 11))
+    assert item["destination_ports"] == tuple(range(33434, 33444))
+    assert item["hop_limits"] == tuple(range(1, 11))
 
 
 def test_write_json_report_does_not_overwrite_capture(

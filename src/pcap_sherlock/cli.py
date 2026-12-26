@@ -14,6 +14,7 @@ from pcap_sherlock.detectors.udp_scan import (
     build_udp_scan_context,
     detect_udp_horizontal_port_scans,
     detect_udp_port_scans,
+    detect_udp_traceroute_activity,
 )
 from pcap_sherlock.reporting.json_report import (
     ReportWriteError,
@@ -147,6 +148,10 @@ def main() -> None:
         vertical_findings = detect_tcp_port_scans(capture)
         horizontal_findings = detect_tcp_horizontal_port_scans(capture)
         udp_context = build_udp_scan_context(capture)
+        traceroute_findings = detect_udp_traceroute_activity(
+            capture,
+            context=udp_context,
+        )
         udp_findings = detect_udp_port_scans(capture, context=udp_context)
         horizontal_udp_findings = detect_udp_horizontal_port_scans(
             capture,
@@ -165,6 +170,7 @@ def main() -> None:
                 udp_port_scan_findings=udp_findings,
                 horizontal_udp_port_scan_findings=horizontal_udp_findings,
                 dns_tunneling_findings=dns_findings,
+                udp_traceroute_findings=traceroute_findings,
             )
 
     except (
@@ -213,6 +219,29 @@ def main() -> None:
             f"{conversation.endpoint_b} "
             f"({conversation.packet_count} packets)"
         )
+
+    if traceroute_findings:
+        print("\n--- INFORMATIONAL ACTIVITY ---")
+        for activity in traceroute_findings:
+            print("Traceroute-like UDP activity")
+            print(f"  Source IP:       {activity.source_ip}")
+            print(f"  Destination IP:  {activity.destination_ip}")
+            print(f"  UDP probes:      {activity.udp_packet_count}")
+            print(
+                "  Destination ports: "
+                + ", ".join(map(str, activity.destination_ports))
+            )
+            if activity.hop_limits:
+                print(
+                    "  Observed TTL/hop limits: "
+                    + ", ".join(map(str, activity.hop_limits))
+                )
+            if activity.time_exceeded_responses:
+                print(
+                    "  Matched ICMP Time Exceeded responses: "
+                    f"{activity.time_exceeded_responses}"
+                )
+            print("  Classification: Informational; not counted as a UDP scan.")
 
     print("\n--- SECURITY FINDINGS ---")
 

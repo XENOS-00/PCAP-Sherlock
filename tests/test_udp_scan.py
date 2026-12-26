@@ -382,6 +382,58 @@ def test_correlated_icmp_time_exceeded_classifies_udp_traceroute(tmp_path):
     assert detect_udp_port_scans(capture) == ()
 
 
+
+def test_icmp_reassembly_timeout_does_not_classify_traceroute(tmp_path):
+    from pcap_sherlock.detectors.udp_scan import (
+        detect_udp_port_scans,
+        detect_udp_traceroute_activity,
+    )
+
+    packet_specs = [
+        (
+            "192.0.2.10",
+            "192.0.2.50",
+            53000,
+            33434 + index,
+            index * 100_000,
+            64,
+        )
+        for index in range(10)
+    ]
+    udp_frames = [
+        build_udp_packet(
+            *spec[:4],
+            packet_id=index + 1,
+            ttl=spec[5],
+        )
+        for index, spec in enumerate(packet_specs)
+    ]
+    timestamped_frames = [
+        (spec[4], frame)
+        for spec, frame in zip(packet_specs, udp_frames)
+    ]
+    timestamped_frames.append(
+        (
+            1_500_000,
+            build_ipv4_icmp_unreachable_frame(
+                udp_frames[0],
+                code=1,
+                icmp_type=11,
+            ),
+        )
+    )
+    capture = load_capture(
+        create_capture_from_frames(
+            tmp_path,
+            timestamped_frames,
+            "udp-fragment-timeout.pcap",
+        )
+    )
+
+    assert detect_udp_traceroute_activity(capture) == ()
+    assert len(detect_udp_port_scans(capture)) == 1
+
+
 def test_cli_reports_traceroute_as_informational_activity(
     monkeypatch, capsys, tmp_path
 ):

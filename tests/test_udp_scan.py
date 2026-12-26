@@ -1637,6 +1637,16 @@ def test_dns_iterative_fanout_requires_correlated_nonrecursive_responses(
     assert detect_udp_service_fanout_activity(recursive_capture) == ()
     assert len(detect_udp_horizontal_port_scans(recursive_capture)) == 1
 
+    refused_capture = replace(
+        capture,
+        dns_responses=tuple(
+            replace(response, response_code=5)
+            for response in capture.dns_responses
+        ),
+    )
+    assert detect_udp_service_fanout_activity(refused_capture) == ()
+    assert len(detect_udp_horizontal_port_scans(refused_capture)) == 1
+
 
 def test_ntp_fanout_requires_valid_client_server_exchanges(tmp_path):
     from pcap_sherlock.detectors.udp_scan import (

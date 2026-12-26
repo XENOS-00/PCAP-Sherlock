@@ -270,7 +270,7 @@ def analyze_dns_baseline(capture: CaptureData, name: str) -> dict:
             "source_domain_group_count": len(group_windows),
             "groups_reaching_detection_threshold": groups_meeting_threshold,
             "groups_one_below_detection_threshold": sum(
-                count >= minimum_unique_labels - 1
+                count == minimum_unique_labels - 1
                 for count in unique_counts
             ),
             "maximum_unique_labels_in_any_group_window": (

@@ -1652,8 +1652,10 @@ def test_ntp_fanout_requires_valid_client_server_exchanges(tmp_path):
             123,
             timestamp,
         )
-        for source_ip, destination_ip, _, _, timestamp in
-        horizontal_udp_test_packets(count=12, dst_port=123)
+        for source_ip, destination_ip, _, _, timestamp in horizontal_udp_test_packets(
+            count=12,
+            dst_port=123,
+        )
     ]
     capture = load_capture(create_udp_capture(tmp_path, packets))
 
@@ -1690,7 +1692,7 @@ def test_ntp_fanout_requires_valid_client_server_exchanges(tmp_path):
 
 
 def test_capture_extracts_ntp_mode_and_stratum_from_udp_payload(tmp_path):
-    ntp_payload = bytes([0x23, 0]) + (b"\\x00" * 46)
+    ntp_payload = bytes([0x23, 0]) + (b"\x00" * 46)
     frame = build_udp_packet(
         "192.0.2.10",
         "198.51.100.20",

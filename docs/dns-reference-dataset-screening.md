@@ -20,11 +20,11 @@ A capture is not called benign merely because it contains ordinary-looking traff
 
 **Source:** [Mendeley Data, DOI 10.17632/nbs66kvx6n.1](https://data.mendeley.com/datasets/nbs66kvx6n/1)
 
-The University of Belgrade School of Electrical Engineering dataset documents a separate benign corpus named `benign.zip`. Its maintainers describe it as several hours of traffic recorded on a personal computer, split into two files, with local network addresses anonymized. The dataset is distributed under CC BY 4.0.
+The University of Belgrade School of Electrical Engineering dataset documents a separate benign corpus named `benign.zip`. Its maintainers describe it as several hours of traffic recorded on a personal computer, split into two files, with local network addresses anonymized. The dataset is distributed under CC BY 4.0. The Mendeley download listing showed the single `benign.zip` archive at **2.21 GB** (observed in the download UI on 2026-12-26).
 
-This is the strongest additional candidate identified in this screening because it is from a different institution and describes a separate ordinary-PC workload, rather than another Stratosphere lab capture.
+This is a genuinely different institutional source and ordinary-PC workload, but its archive size makes it a poor default dependency for routine CI. Requiring every workflow run to retrieve 2.21 GB would add substantial network, storage, and runtime cost.
 
-**Status: candidate only; not yet part of CI.** The public dataset page identifies the benign archive, but the downloadable file manifest and per-PCAP SHA-256 values have not yet been retrieved and independently verified. Before adding it to automation, inspect the actual archive, identify the two PCAPs, confirm DNS payload visibility and file-level provenance, calculate and pin the digests, and run PCAP-Sherlock against them. Do not infer packet counts or detector outcomes from the dataset description.
+**Status: research candidate; explicitly excluded from CI for now.** The public dataset page identifies the benign archive, but the downloadable file manifest and per-PCAP SHA-256 values have not yet been retrieved and independently verified. Do not ask contributors to download the full archive solely for this project. Reconsider only if the maintainers provide individually downloadable captures, a smaller defensible subset, or another reproducible way to retrieve selected PCAPs. Any selected files still need DNS payload visibility checks, file-level provenance, pinned digests, and successful PCAP-Sherlock analysis before CI use. Do not infer packet counts or detector outcomes from the dataset description.
 
 ## Other sources screened
 

@@ -1,0 +1,408 @@
+name: DNS tunnelling integration validation
+
+on:
+  push:
+    branches:
+      - feature/initial-pcap-analysis
+    paths:
+      - ".github/workflows/dnscat2-validation.yml"
+      - "pyproject.toml"
+      - "src/pcap_sherlock/capture.py"
+      - "src/pcap_sherlock/detectors/dns_tunneling.py"
+      - "src/pcap_sherlock/dns_baseline.py"
+      - "src/pcap_sherlock/detectors/udp_scan.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-dnscat2:
+    name: Validate known dnscat2 capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install PCAP-Sherlock
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install .
+
+      - name: Download and verify reference capture
+        env:
+          CAPTURE_URL: "https://www.dropbox.com/scl/fi/gm9yvhhbghwviz44in1r8/dnscat2_dns_tunneling_1hr.pcap?rlkey=t2w4vejnxc695zg3d1eyzg9f6&dl=1"
+          EXPECTED_SHA256: "b1056baaa15c441aa9fadd23885818db069f3cc5b560dc4f8a184d3494f3d3bd"
+        run: |
+          mkdir -p validation-artifacts
+          curl --fail --location --retry 3 --retry-all-errors \
+            "$CAPTURE_URL" \
+            --output validation-artifacts/dnscat2-1hr.pcap
+          echo "$EXPECTED_SHA256  validation-artifacts/dnscat2-1hr.pcap" \
+            | sha256sum --check -
+
+      - name: Analyze reference capture
+        run: |
+          pcap-sherlock validation-artifacts/dnscat2-1hr.pcap \
+            --json-report validation-artifacts/dnscat2-report.json \
+            > validation-artifacts/dnscat2-output.txt \
+            2> validation-artifacts/dnscat2-diagnostics.txt
+
+      - name: Download and verify benign DNS training sample
+        env:
+          BENIGN_DNS_URL: "https://gitlab.com/wireshark/wireshark/-/wikis/uploads/__moin_import__/attachments/SampleCaptures/dns.cap"
+          EXPECTED_SHA256: "041eeb6f98bb398f1ee8b09651b5b5a84f6a62639f95bf226f9e7b77355d9f28"
+        run: |
+          mkdir -p /tmp/pcap-sherlock-benign
+          curl --fail --location --retry 3 --retry-all-errors \
+            "$BENIGN_DNS_URL" \
+            --output /tmp/pcap-sherlock-benign/dns.cap
+          echo "$EXPECTED_SHA256  /tmp/pcap-sherlock-benign/dns.cap" \
+            | sha256sum --check -
+
+      - name: Analyze benign DNS training sample
+        run: |
+          pcap-sherlock /tmp/pcap-sherlock-benign/dns.cap \
+            --json-report validation-artifacts/wireshark-dns-report.json \
+            > validation-artifacts/wireshark-dns-output.txt \
+            2> validation-artifacts/wireshark-dns-diagnostics.txt
+
+      - name: Assert benign DNS sample is not flagged as tunnelling
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(
+              Path("validation-artifacts/wireshark-dns-report.json").read_text(
+                  encoding="utf-8"
+              )
+          )
+          dns_packets = report["statistics"]["protocol_counts"].get("DNS", 0)
+          assert dns_packets > 0, (
+              "The Wireshark sample did not produce decoded DNS packets."
+          )
+
+          findings = report["findings"]["items"]
+          dns_tunnelling = [
+              item for item in findings
+              if item.get("type") == "dns_tunneling_heuristic"
+          ]
+          assert not dns_tunnelling, (
+              "The benign Wireshark DNS training sample was flagged: "
+              f"{dns_tunnelling}"
+          )
+
+          print("PASS: Wireshark DNS training sample contains decoded DNS traffic.")
+          print(f"  DNS packets: {dns_packets}")
+          print("PASS: no DNS tunnelling heuristic finding was produced.")
+          PY
+
+      - name: Validate labelled benign DNS captures from Stratosphere MCFP
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import subprocess
+          from pathlib import Path
+
+          captures = [
+              {
+                  "name": "ctu-normal-4-only-dns",
+                  "url": (
+                      "https://mcfp.felk.cvut.cz/publicDatasets/"
+                      "CTU-Normal-4-only-DNS/"
+                      "2015-03-24_capture1-only-dns.pcap"
+                  ),
+                  "sha256": (
+                      "7fbefbe1a18867bc683f59890cbc0124"
+                      "e5f6166e5aa13035fcf1ccf2f06f7ae4"
+                  ),
+              },
+              {
+                  "name": "ctu-normal-6-filtered-only-dns",
+                  "url": (
+                      "https://mcfp.felk.cvut.cz/publicDatasets/"
+                      "CTU-Normal-6-filtered/"
+                      "2013-10-21_capture-1-only-dns.pcap"
+                  ),
+                  "sha256": (
+                      "194469ec9915933961214993e3a15797"
+                      "2191941423391a5a6d129869a409997e"
+                  ),
+              },
+              {
+                  "name": "ctu-normal-12-p2p-only-dns",
+                  "url": (
+                      "https://mcfp.felk.cvut.cz/publicDatasets/"
+                      "CTU-Normal-12/"
+                      "2013-12-17_capture1.only-dns.pcap"
+                  ),
+                  "sha256": (
+                      "01fab2efd2d14db15fdf9f731b2e4e44"
+                      "bf8c1f4827810a73e140e77489343ced"
+                  ),
+              },
+          ]
+
+          output_dir = Path("validation-artifacts/stratosphere-benign")
+          output_dir.mkdir(parents=True, exist_ok=True)
+
+          for capture in captures:
+              pcap_path = output_dir / f"{capture['name']}.pcap"
+              report_path = output_dir / f"{capture['name']}-report.json"
+              stdout_path = output_dir / f"{capture['name']}-output.txt"
+              stderr_path = output_dir / f"{capture['name']}-diagnostics.txt"
+
+              subprocess.run(
+                  [
+                      "curl",
+                      "--fail",
+                      "--location",
+                      "--retry",
+                      "3",
+                      "--retry-all-errors",
+                      capture["url"],
+                      "--output",
+                      str(pcap_path),
+                  ],
+                  check=True,
+              )
+
+              actual_sha256 = hashlib.sha256(pcap_path.read_bytes()).hexdigest()
+              if capture["sha256"] is not None:
+                  assert actual_sha256 == capture["sha256"], (
+                      f"{capture['name']} SHA-256 mismatch: {actual_sha256}"
+                  )
+              print(f"  SHA-256: {actual_sha256}")
+
+              with stdout_path.open("w", encoding="utf-8") as stdout, stderr_path.open(
+                  "w", encoding="utf-8"
+              ) as stderr:
+                  subprocess.run(
+                      [
+                          "pcap-sherlock",
+                          str(pcap_path),
+                          "--json-report",
+                          str(report_path),
+                      ],
+                      stdout=stdout,
+                      stderr=stderr,
+                      check=True,
+                  )
+
+              report = json.loads(report_path.read_text(encoding="utf-8"))
+              dns_packets = report["statistics"]["protocol_counts"].get("DNS", 0)
+              assert dns_packets > 0, (
+                  f"{capture['name']} yielded no decoded DNS packets"
+              )
+
+              dns_findings = [
+                  item
+                  for item in report["findings"]["items"]
+                  if item.get("type") == "dns_tunneling_heuristic"
+              ]
+              assert not dns_findings, (
+                  f"{capture['name']} produced DNS tunnelling findings: "
+                  f"{dns_findings}"
+              )
+
+              print(
+                  f"PASS: {capture['name']} ({dns_packets} decoded DNS packets, "
+                  "zero DNS tunnelling findings)"
+              )
+
+          PY
+
+      - name: Validate controlled benign Cloudflare-domain DNS segments
+        run: |
+          python - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          repository_commit = "e3dccb8a9481cc984592bcc6a018a376dc8e5fac"
+          captures = [
+              {
+                  "name": "normal_00000_20230805150331.pcap",
+                  "size": 3_635_504,
+                  "git_blob_sha1": "54ebff076db7858a610e75d021123220be53d1f1",
+              },
+              {
+                  "name": "normal_00045_20230806121741.pcap",
+                  "size": 3_641_560,
+                  "git_blob_sha1": "f409b9f928c7cd7c98e8b2f0a9e3444fb505e4e9",
+              },
+          ]
+
+          output_dir = Path("validation-artifacts/cloudflare-normal")
+          output_dir.mkdir(parents=True, exist_ok=True)
+
+          for capture in captures:
+              pcap_path = output_dir / capture["name"]
+              report_path = output_dir / f"{capture['name']}.json"
+              stdout_path = output_dir / f"{capture['name']}.txt"
+              stderr_path = output_dir / f"{capture['name']}.diagnostics.txt"
+
+              url = (
+                  "https://raw.githubusercontent.com/ggyggy666/"
+                  "DNS-Tunnel-Datasets/"
+                  f"{repository_commit}/normal/normal/{capture['name']}"
+              )
+              subprocess.run(
+                  [
+                      "curl",
+                      "--fail",
+                      "--location",
+                      "--retry",
+                      "3",
+                      "--retry-all-errors",
+                      url,
+                      "--output",
+                      str(pcap_path),
+                  ],
+                  check=True,
+              )
+
+              assert pcap_path.stat().st_size == capture["size"], (
+                  f"{capture['name']} file size mismatch"
+              )
+              actual_blob_sha1 = subprocess.run(
+                  ["git", "hash-object", str(pcap_path)],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              ).stdout.strip()
+              assert actual_blob_sha1 == capture["git_blob_sha1"], (
+                  f"{capture['name']} Git blob ID mismatch: {actual_blob_sha1}"
+              )
+
+              with stdout_path.open("w", encoding="utf-8") as stdout, stderr_path.open(
+                  "w", encoding="utf-8"
+              ) as stderr:
+                  subprocess.run(
+                      [
+                          "pcap-sherlock",
+                          str(pcap_path),
+                          "--json-report",
+                          str(report_path),
+                      ],
+                      stdout=stdout,
+                      stderr=stderr,
+                      check=True,
+                  )
+
+              report = json.loads(report_path.read_text(encoding="utf-8"))
+              dns_packets = report["statistics"]["protocol_counts"].get("DNS", 0)
+              assert dns_packets > 0, (
+                  f"{capture['name']} yielded no decoded DNS packets"
+              )
+
+              dns_findings = [
+                  item
+                  for item in report["findings"]["items"]
+                  if item.get("type") == "dns_tunneling_heuristic"
+              ]
+              assert not dns_findings, (
+                  f"{capture['name']} produced DNS tunnelling findings: "
+                  f"{dns_findings}"
+              )
+
+              print(
+                  f"PASS: {capture['name']} ({dns_packets} decoded DNS packets, "
+                  "zero DNS tunnelling findings)"
+              )
+
+          PY
+
+      - name: Assert DNS detection and absence of known UDP false positives
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report_path = Path("validation-artifacts/dnscat2-report.json")
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          findings = report["findings"]["items"]
+
+          dns_findings = [
+              item for item in findings
+              if item.get("type") == "dns_tunneling_heuristic"
+          ]
+          assert len(dns_findings) == 1, (
+              f"Expected exactly one DNS tunnelling heuristic finding; "
+              f"got {len(dns_findings)}"
+          )
+
+          dns = dns_findings[0]
+          assert dns["source_ip"] == "10.20.57.3", dns
+          assert dns["registrable_domain"] == "cisco-update.com", dns
+          assert dns["unique_label_count"] >= 8, dns
+          assert dns["query_count"] >= 8, dns
+          assert 0 <= dns["matched_response_count"] <= dns["query_count"], dns
+          assert 0.0 <= dns["response_match_ratio"] <= 1.0, dns
+          expected_ratio = round(
+              dns["matched_response_count"] / dns["query_count"], 3
+          )
+          assert dns["response_match_ratio"] == expected_ratio, dns
+
+          known_false_positive_sources = {"10.10.2.21", "10.10.2.22"}
+          known_false_positives = [
+              item for item in findings
+              if item.get("type") == "udp_port_scan"
+              and item.get("source_ip") in known_false_positive_sources
+              and item.get("destination_ip") == "10.20.57.3"
+          ]
+          assert not known_false_positives, (
+              "DNS resolver responses were incorrectly classified as UDP "
+              f"port scans: {known_false_positives}"
+          )
+
+          print("PASS: dnscat2 DNS tunnelling activity detected.")
+          print(f"  Source: {dns['source_ip']}")
+          print(f"  Registrable domain: {dns['registrable_domain']}")
+          print(f"  Queries in selected window: {dns['query_count']}")
+          print(f"  Unique labels: {dns['unique_label_count']}")
+          print(
+              "  Matching DNS responses:",
+              f"{dns['matched_response_count']}/{dns['query_count']}",
+          )
+          print(f"  Response-match ratio: {dns['response_match_ratio']}")
+          print("PASS: known DNS-response UDP false positives are absent.")
+          print(
+              "Other findings:",
+              sum(
+                  item.get("type") != "dns_tunneling_heuristic"
+                  for item in findings
+              ),
+          )
+          PY
+
+      - name: Profile DNS feature distributions
+        run: |
+          python -m pcap_sherlock.dns_baseline \
+            --capture wireshark-training=/tmp/pcap-sherlock-benign/dns.cap \
+            --capture ctu-normal-4=validation-artifacts/stratosphere-benign/ctu-normal-4-only-dns.pcap \
+            --capture ctu-normal-6=validation-artifacts/stratosphere-benign/ctu-normal-6-filtered-only-dns.pcap \
+            --capture ctu-normal-12-p2p=validation-artifacts/stratosphere-benign/ctu-normal-12-p2p-only-dns.pcap \
+            --capture cloudflare-normal-00000=validation-artifacts/cloudflare-normal/normal_00000_20230805150331.pcap \
+            --capture cloudflare-normal-00045=validation-artifacts/cloudflare-normal/normal_00045_20230806121741.pcap \
+            --capture dnscat2-positive=validation-artifacts/dnscat2-1hr.pcap \
+            --output validation-artifacts/dns-feature-baseline.json
+
+      - name: Upload validation reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: dnscat2-validation-report
+          path: validation-artifacts/
+          if-no-files-found: warn
+          retention-days: 14

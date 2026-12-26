@@ -495,6 +495,7 @@ def detect_udp_service_fanout_activity(
         matched_hosts: set[str] = set()
 
         if destination_port == 53:
+            authoritative_hosts: set[str] = set()
             for query in capture.dns_queries:
                 if (
                     query.source_ip != source_ip
@@ -505,25 +506,40 @@ def detect_udp_service_fanout_activity(
                 ):
                     continue
 
-                matched = any(
-                    response.source_ip == query.destination_ip
-                    and response.destination_ip == query.source_ip
-                    and response.transaction_id == query.transaction_id
-                    and response.query_name == query.query_name
-                    and response.query_type == query.query_type
-                    and response.response_code in (0, 3)
-                    and Decimal("0")
-                    <= response.timestamp - query.timestamp
-                    <= max_response_delay
+                matching_responses = [
+                    response
                     for response in capture.dns_responses
-                )
-                if matched:
+                    if (
+                        response.source_ip == query.destination_ip
+                        and response.destination_ip == query.source_ip
+                        and response.transaction_id == query.transaction_id
+                        and response.query_name == query.query_name
+                        and response.query_type == query.query_type
+                        and response.response_code in (0, 3)
+                        and Decimal("0")
+                        <= response.timestamp - query.timestamp
+                        <= max_response_delay
+                    )
+                ]
+                if matching_responses:
                     matched_hosts.add(query.destination_ip)
+                    if any(
+                        response.authoritative is True
+                        for response in matching_responses
+                    ):
+                        authoritative_hosts.add(query.destination_ip)
+
+            # Iterative resolution should reach authoritative servers, not
+            # merely receive arbitrary replies on UDP/53.
+            if len(authoritative_hosts) < (len(hosts) + 1) // 2:
+                continue
 
             service = "DNS iterative resolution"
             evidence = (
-                "Non-recursive DNS queries received matching responses "
-                "from most destinations."
+                "Non-recursive DNS queries received matching NOERROR/NXDOMAIN "
+                f"responses from {len(matched_hosts)}/{len(hosts)} destinations, "
+                f"including authoritative answers from "
+                f"{len(authoritative_hosts)}/{len(hosts)} destinations."
             )
         else:
             observation_end = end + Decimal("15")

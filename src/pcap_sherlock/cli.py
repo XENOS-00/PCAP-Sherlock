@@ -334,13 +334,13 @@ only the sections you selected.
         help="Show every available analysis section.",
     )
 
-    output_group = parser.add_argument_group("Output size")
     display_group.add_argument(
         "--dns-names",
         action="store_true",
-        help="Also show individual DNS question names in the DNS view.",
+        help="Show individual DNS question names in addition to domain counts.",
     )
 
+    output_group = parser.add_argument_group("Output size")
     output_group.add_argument(
         "--max-rows",
         type=int,
@@ -560,6 +560,7 @@ only the sections you selected.
         print(f"DNS questions:  {len(capture.dns_queries)}")
         print(f"DNS responses:  {len(capture.dns_responses)}")
         print(f"Unique names:   {len(dns_question_counts)}")
+        print(f"Unique domains: {len(domain_counts)}")
         if ordered_domains:
             _print_limited_rows(
                 "MOST QUERIED DOMAINS",
@@ -571,7 +572,7 @@ only the sections you selected.
         else:
             print("No DNS questions found.")
 
-        if args.dns_names:
+        if args.dns_names or args.all_sections:
             ordered_dns_questions = sorted(
                 dns_question_counts.items(),
                 key=lambda item: (-item[1], item[0]),

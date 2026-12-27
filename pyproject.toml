@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pcap-sherlock"
-version = "0.1.1"
+version = "0.1.2"
 description = "A Python-based network traffic analysis tool for detecting suspicious activity in PCAP and PCAPNG files."
 readme = "README.md"
 requires-python = ">=3.10"

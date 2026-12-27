@@ -90,6 +90,7 @@ def test_cli_dns_view_groups_queries_by_domain(monkeypatch, capsys):
 
     assert "--- DNS ACTIVITY ---" in output
     assert "--- MOST QUERIED DOMAINS ---" in output
+    assert "Domain" in output and "Queries" in output
     assert "--- INDIVIDUAL DNS QUESTION NAMES ---" not in output
     assert "Unique names:" in output
     assert "Unique domains:" in output

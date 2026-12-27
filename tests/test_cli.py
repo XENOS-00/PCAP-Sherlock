@@ -68,6 +68,27 @@ def test_cli_combines_selected_sections(monkeypatch, capsys):
     assert "DNS questions:" in output
 
 
+def test_cli_dns_view_groups_queries_by_domain(monkeypatch, capsys):
+    _run_cli(monkeypatch, SAMPLE_CAPTURE, "-d")
+
+    output = capsys.readouterr().out
+
+    assert "--- DNS ACTIVITY ---" in output
+    assert "--- MOST QUERIED DOMAINS ---" in output
+    assert "--- INDIVIDUAL DNS QUESTION NAMES ---" not in output
+    assert "Unique names:" in output
+
+
+def test_cli_can_show_individual_dns_names(monkeypatch, capsys):
+    _run_cli(monkeypatch, SAMPLE_CAPTURE, "--dns-names")
+
+    output = capsys.readouterr().out
+
+    assert "--- DNS ACTIVITY ---" in output
+    assert "--- MOST QUERIED DOMAINS ---" in output
+    assert "--- INDIVIDUAL DNS QUESTION NAMES ---" in output
+
+
 def test_cli_all_sections_displays_full_analysis(monkeypatch, capsys):
     _run_cli(monkeypatch, SAMPLE_CAPTURE, "-a")
 
@@ -102,6 +123,7 @@ def test_cli_displays_help_without_input(monkeypatch, capsys):
     assert "-d" in output
     assert "-t" in output
     assert "--max-rows" in output
+    assert "--dns-names" in output
     assert "Examples:" in output
 
 

@@ -39,7 +39,7 @@ def test_cli_default_output_is_concise(monkeypatch, capsys):
 
 
 def test_cli_can_select_host_statistics(monkeypatch, capsys):
-    _run_cli(monkeypatch, SAMPLE_CAPTURE, "-H")
+    _run_cli(monkeypatch, SAMPLE_CAPTURE, "--hosts")
 
     output = capsys.readouterr().out
 

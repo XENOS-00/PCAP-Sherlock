@@ -284,13 +284,11 @@ only the sections you selected.
         help="Show packet counts for each protocol.",
     )
     display_group.add_argument(
-        "-H",
         "--hosts",
         action="store_true",
         help="Show source and destination IP address counts.",
     )
     display_group.add_argument(
-        "-P",
         "--ports",
         action="store_true",
         help="Show source and destination port counts.",

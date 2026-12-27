@@ -135,11 +135,12 @@ def _print_limited_rows(
     rows,
     limit: int,
     label_width: int = 40,
+    count_heading: str = "Packets",
 ) -> None:
     """Print a count table, limiting long tables unless limit is zero."""
 
     print(f"\n--- {title} ---")
-    print(f"  {label_heading:<{label_width}} {'Packets':>8}")
+    print(f"  {label_heading:<{label_width}} {count_heading:>8}")
 
     visible_rows = rows if limit == 0 else rows[:limit]
     for label, count in visible_rows:
@@ -580,6 +581,7 @@ only the sections you selected.
                 ordered_domains,
                 args.max_rows,
                 label_width=52,
+                count_heading="Queries",
             )
         else:
             print("No DNS questions found.")
@@ -596,6 +598,7 @@ only the sections you selected.
                     ordered_dns_questions,
                     args.max_rows,
                     label_width=72,
+                    count_heading="Queries",
                 )
 
     show_all_findings = "findings" in sections

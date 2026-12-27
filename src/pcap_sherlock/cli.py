@@ -144,7 +144,7 @@ def _print_limited_rows(
 
     omitted = len(rows) - len(visible_rows)
     if omitted:
-        print(f"  ... {omitted} more; increase --limit or use --limit 0 to show all.")
+        print(f"  ... {omitted} more; use --max-rows to show more (0 shows all).")
 
 
 def _print_conversations(title, conversations, limit, protocol=None) -> None:
@@ -171,7 +171,7 @@ def _print_conversations(title, conversations, limit, protocol=None) -> None:
 
     omitted = len(rows) - len(visible_rows)
     if omitted:
-        print(f"... {omitted} more; increase --limit or use --limit 0 to show all.")
+        print(f"... {omitted} more; use --max-rows to show more (0 shows all).")
 
 
 def _print_dns_findings(findings, finding_number: int) -> int:
@@ -222,49 +222,126 @@ def _print_dns_findings(findings, finding_number: int) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="pcap-sherlock",
-        description="Analyze PCAP and PCAPNG files for suspicious network activity.",
+        description="Analyze a PCAP or PCAPNG capture for useful network activity and suspicious behavior.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples:
+  pcap-sherlock traffic.pcap
+      Show the capture summary, protocol counts, and security findings.
+
+  pcap-sherlock traffic.pcap -d
+      Show DNS activity and DNS-related findings.
+
+  pcap-sherlock traffic.pcap -t -u
+      Show TCP and UDP activity.
+
+  pcap-sherlock traffic.pcap --hosts --ports
+      Show source/destination IP and port statistics.
+
+  pcap-sherlock traffic.pcap -a
+      Show every available analysis section.
+
+When no display option is selected, the summary, protocol counts, and
+security findings are shown. Selecting one or more display options shows
+only the sections you selected.
+""",
     )
 
     parser.add_argument(
         "--version",
         action="version",
         version=f"%(prog)s {__version__}",
+        help="Show the installed version and exit.",
     )
 
     parser.add_argument(
         "capture",
         nargs="?",
-        help="Path to a PCAP or PCAPNG file.",
+        help="PCAP or PCAPNG file to analyze.",
     )
 
     parser.add_argument(
         "-o",
         "--json-report",
         metavar="PATH",
-        help="Save the complete analysis as a JSON report.",
+        help="Save the complete analysis to a JSON file.",
     )
 
-    parser.add_argument(
-        "--show",
-        dest="sections",
-        action="append",
-        choices=(*_DISPLAY_SECTIONS, "all"),
-        metavar="SECTION",
-        help=(
-            "Choose terminal sections to display; repeat this option to combine "
-            "sections. Default: summary, protocols, findings. Use 'all' for "
-            "every section."
-        ),
+    display_group = parser.add_argument_group(
+        "Display options",
+        "Choose which analysis results appear in the terminal. "
+        "You can combine options, for example: -d -t.",
+    )
+    display_group.add_argument(
+        "-s",
+        "--summary",
+        action="store_true",
+        help="Show the capture filename and total packet count.",
+    )
+    display_group.add_argument(
+        "-p",
+        "--protocols",
+        action="store_true",
+        help="Show packet counts for each protocol.",
+    )
+    display_group.add_argument(
+        "-H",
+        "--hosts",
+        action="store_true",
+        help="Show source and destination IP address counts.",
+    )
+    display_group.add_argument(
+        "-P",
+        "--ports",
+        action="store_true",
+        help="Show source and destination port counts.",
+    )
+    display_group.add_argument(
+        "-c",
+        "--conversations",
+        action="store_true",
+        help="Show network conversations between hosts.",
+    )
+    display_group.add_argument(
+        "-t",
+        "--tcp",
+        action="store_true",
+        help="Show TCP conversations and TCP scan findings.",
+    )
+    display_group.add_argument(
+        "-u",
+        "--udp",
+        action="store_true",
+        help="Show UDP conversations, UDP activity, and UDP scan findings.",
+    )
+    display_group.add_argument(
+        "-d",
+        "--dns",
+        action="store_true",
+        help="Show DNS queries, frequently requested names, and DNS findings.",
+    )
+    display_group.add_argument(
+        "-f",
+        "--findings",
+        action="store_true",
+        help="Show all detected security findings.",
+    )
+    display_group.add_argument(
+        "-a",
+        "--all",
+        dest="all_sections",
+        action="store_true",
+        help="Show every available analysis section.",
     )
 
-    parser.add_argument(
-        "--limit",
+    output_group = parser.add_argument_group("Output size")
+    output_group.add_argument(
+        "--max-rows",
         type=int,
         default=10,
-        metavar="N",
+        metavar="NUMBER",
         help=(
-            "Maximum rows shown in list sections (default: 10). "
-            "Use 0 to show every row."
+            "Maximum number of entries shown in tables (default: 10). "
+            "Use 0 to show every entry."
         ),
     )
 
@@ -274,15 +351,33 @@ def main() -> None:
         parser.print_help()
         return
 
-    if args.limit < 0:
-        parser.error("--limit must be 0 or greater")
+    if args.max_rows < 0:
+        parser.error("--max-rows must be 0 or greater")
 
-    if args.sections is None:
-        sections = {"summary", "protocols", "findings"}
-    elif "all" in args.sections:
+    sections = set()
+    if args.summary:
+        sections.add("summary")
+    if args.protocols:
+        sections.add("protocols")
+    if args.hosts:
+        sections.add("hosts")
+    if args.ports:
+        sections.add("ports")
+    if args.conversations:
+        sections.add("conversations")
+    if args.tcp:
+        sections.add("tcp")
+    if args.udp:
+        sections.add("udp")
+    if args.dns:
+        sections.add("dns")
+    if args.findings:
+        sections.add("findings")
+
+    if args.all_sections:
         sections = _ALL_SECTIONS
-    else:
-        sections = set(args.sections)
+    elif not sections:
+        sections = {"summary", "protocols", "findings"}
 
     try:
         capture = load_capture(args.capture)
@@ -346,14 +441,14 @@ def main() -> None:
             "SOURCE IP ADDRESSES",
             "Source IP",
             list(stats.source_ips.items()),
-            args.limit,
+            args.max_rows,
             label_width=39,
         )
         _print_limited_rows(
             "DESTINATION IP ADDRESSES",
             "Destination IP",
             list(stats.destination_ips.items()),
-            args.limit,
+            args.max_rows,
             label_width=39,
         )
 
@@ -362,14 +457,14 @@ def main() -> None:
             "SOURCE PORTS",
             "Port",
             list(stats.source_ports.items()),
-            args.limit,
+            args.max_rows,
             label_width=12,
         )
         _print_limited_rows(
             "DESTINATION PORTS",
             "Port",
             list(stats.destination_ports.items()),
-            args.limit,
+            args.max_rows,
             label_width=12,
         )
 
@@ -377,21 +472,21 @@ def main() -> None:
         _print_conversations(
             "NETWORK CONVERSATIONS",
             stats.conversations,
-            args.limit,
+            args.max_rows,
         )
     else:
         if "tcp" in sections:
             _print_conversations(
                 "TCP CONVERSATIONS",
                 stats.conversations,
-                args.limit,
+                args.max_rows,
                 protocol="TCP",
             )
         if "udp" in sections:
             _print_conversations(
                 "UDP CONVERSATIONS",
                 stats.conversations,
-                args.limit,
+                args.max_rows,
                 protocol="UDP",
             )
 
@@ -453,7 +548,7 @@ def main() -> None:
                 "MOST FREQUENT DNS QUESTION NAMES",
                 "Query name",
                 ordered_dns_questions,
-                args.limit,
+                args.max_rows,
                 label_width=72,
             )
         else:

@@ -216,39 +216,40 @@ pcap-sherlock samples/smoke-test.pcapng
 
 By default, the terminal shows a concise capture overview, protocol counts, and security findings. Detailed sections are opt-in so large captures do not flood the terminal.
 
-Use `--show` to choose one or more sections:
+Choose the information you want to see with a short option. You can combine options in one command:
 
-| Section | Contents |
+| Option | What it displays |
 |---|---|
-| `summary` | Capture filename and total packet count |
-| `protocols` | Decoded protocol counts |
-| `hosts` | Source and destination IP statistics |
-| `ports` | Source and destination port statistics |
-| `conversations` | Network conversations |
-| `tcp` | TCP conversations and TCP scan findings |
-| `udp` | UDP conversations, traceroute/service-fanout activity, and UDP scan findings |
-| `dns` | DNS question summary, frequent queried names, and DNS findings |
-| `findings` | All security findings |
-| `all` | Every available section |
+| `-s`, `--summary` | Capture filename and total packet count |
+| `-p`, `--protocols` | Packet counts for each protocol |
+| `-H`, `--hosts` | Source and destination IP address counts |
+| `-P`, `--ports` | Source and destination port counts |
+| `-c`, `--conversations` | Network conversations between hosts |
+| `-t`, `--tcp` | TCP conversations and TCP scan findings |
+| `-u`, `--udp` | UDP conversations, UDP activity, and UDP scan findings |
+| `-d`, `--dns` | DNS queries, frequently requested names, and DNS findings |
+| `-f`, `--findings` | All security findings |
+| `-a`, `--all` | Every available analysis section |
 
 Examples:
 
 ```bash
-# Only TCP activity
-pcap-sherlock capture.pcapng --show tcp
+# Show DNS activity only
+pcap-sherlock capture.pcapng -d
 
-# Combine TCP and DNS sections
-pcap-sherlock capture.pcapng --show tcp --show dns
+# Show TCP and DNS activity together
+pcap-sherlock capture.pcapng -t -d
 
-# Show host and port statistics
-pcap-sherlock capture.pcapng --show hosts --show ports
+# Show source/destination IP and port statistics
+pcap-sherlock capture.pcapng --hosts --ports
 
-# Display every section; 0 removes the row limit
-pcap-sherlock capture.pcapng --show all --limit 0
+# Show every section and every table entry
+pcap-sherlock capture.pcapng -a --max-rows 0
 ```
 
-List sections that contain many rows are limited to 10 entries by default. Use `--limit 25` to show more, or `--limit 0` to show all entries. The selected sections affect terminal display only: all detectors still run, and a JSON report still contains the complete analysis.
+If you do not choose a display option, PCAP-Sherlock shows a short overview, protocol counts, and security findings. When you choose one or more display options, it shows only those sections. Tables show up to 10 entries by default; use `--max-rows 25` to show more or `--max-rows 0` to show every entry.
 
+Display options affect the terminal only. All detectors still run, and a JSON report always contains the complete analysis.
 ### Generate a JSON Report
 
 Using the short option:

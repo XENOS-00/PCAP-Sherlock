@@ -144,7 +144,7 @@ def _print_limited_rows(
 
     omitted = len(rows) - len(visible_rows)
     if omitted:
-        print(f"  ... {omitted} more; use --max-rows to show more (0 shows all).")
+        print(f"  ... {omitted} more not shown; use --max-rows NUMBER to display more (0 = all).")
 
 
 def _print_conversations(title, conversations, limit, protocol=None) -> None:
@@ -171,7 +171,7 @@ def _print_conversations(title, conversations, limit, protocol=None) -> None:
 
     omitted = len(rows) - len(visible_rows)
     if omitted:
-        print(f"... {omitted} more; use --max-rows to show more (0 shows all).")
+        print(f"... {omitted} more not shown; use --max-rows NUMBER to display more (0 = all).")
 
 
 def _print_dns_findings(findings, finding_number: int) -> int:
@@ -338,7 +338,7 @@ only the sections you selected.
         default=10,
         metavar="NUMBER",
         help=(
-            "Maximum number of entries shown in tables (default: 10). "
+            "Maximum number of entries shown in tables and conversation lists (default: 10). "
             "Use 0 to show every entry."
         ),
     )

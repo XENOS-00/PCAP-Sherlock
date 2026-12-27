@@ -222,8 +222,8 @@ Choose the information you want to see with a short option. You can combine opti
 |---|---|
 | `-s`, `--summary` | Capture filename and total packet count |
 | `-p`, `--protocols` | Packet counts for each protocol |
-| `-H`, `--hosts` | Source and destination IP address counts |
-| `-P`, `--ports` | Source and destination port counts |
+| `--hosts` | Source and destination IP address counts |
+| `--ports` | Source and destination port counts |
 | `-c`, `--conversations` | Network conversations between hosts |
 | `-t`, `--tcp` | TCP conversations and TCP scan findings |
 | `-u`, `--udp` | UDP conversations, UDP activity, and UDP scan findings |
@@ -250,6 +250,7 @@ pcap-sherlock capture.pcapng -a --max-rows 0
 If you do not choose a display option, PCAP-Sherlock shows a short overview, protocol counts, and security findings. When you choose one or more display options, it shows only those sections. Tables show up to 10 entries by default; use `--max-rows 25` to show more or `--max-rows 0` to show every entry.
 
 Display options affect the terminal only. All detectors still run, and a JSON report always contains the complete analysis.
+
 ### Generate a JSON Report
 
 Using the short option:

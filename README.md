@@ -227,15 +227,19 @@ Choose the information you want to see with a short option. You can combine opti
 | `-c`, `--conversations` | Network conversations between hosts |
 | `-t`, `--tcp` | TCP conversations and TCP scan findings |
 | `-u`, `--udp` | UDP conversations, UDP activity, and UDP scan findings |
-| `-d`, `--dns` | DNS queries, frequently requested names, and DNS findings |
+| `-d`, `--dns` | DNS activity grouped by queried domain and DNS findings |
+| `--dns-names` | Also show individual DNS question names when inspecting DNS |
 | `-f`, `--findings` | All security findings |
 | `-a`, `--all` | Every available analysis section |
 
 Examples:
 
 ```bash
-# Show DNS activity only
+# Show DNS activity grouped by domain
 pcap-sherlock capture.pcapng -d
+
+# Also list the individual DNS question names
+pcap-sherlock capture.pcapng -d --dns-names
 
 # Show TCP and DNS activity together
 pcap-sherlock capture.pcapng -t -d

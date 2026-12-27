@@ -230,6 +230,8 @@ Choose the information you want to see with a short option. You can combine opti
 | `-d`, `--dns` | DNS activity grouped by queried domain and DNS findings |
 | `--dns-names` | Also show individual DNS question names when inspecting DNS |
 | `-f`, `--findings` | All security findings |
+
+DNS names are grouped using the bundled Public Suffix List. For internal or unknown suffixes, such as `.local`, PCAP-Sherlock groups by the final two labels.
 | `-a`, `--all` | Every available analysis section |
 
 Examples:

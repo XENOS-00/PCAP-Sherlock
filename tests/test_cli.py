@@ -141,6 +141,7 @@ def test_cli_displays_help_without_input(monkeypatch, capsys):
     assert "--max-rows" in output
     assert "--dns-names" in output
     assert "Examples:" in output
+    assert "traffic.pcap -d --dns-names" in output
 
 
 @pytest.mark.parametrize("option", ["-o", "--json-report"])

@@ -8,7 +8,7 @@ from pcap_sherlock.analyzer import analyze_capture
 from pcap_sherlock.capture import CaptureReadError, load_capture
 from pcap_sherlock.detectors.dns_tunneling import (
     detect_dns_tunneling,
-    registrable_domain,
+    get_registrable_domain,
 )
 from pcap_sherlock.detectors.port_scan import (
     detect_tcp_horizontal_port_scans,
@@ -184,7 +184,7 @@ def _dns_domain_counts(queries) -> Counter:
     domain_counts = Counter()
     for query in queries:
         query_name = query.query_name
-        domain = registrable_domain(query_name)
+        domain = get_registrable_domain(query_name)
         if domain is None:
             labels = query_name.rstrip(".").lower().split(".")
             domain = ".".join(labels[-2:]) if len(labels) >= 2 else query_name

@@ -192,7 +192,7 @@ def analyze_dns_baseline(capture: CaptureData, name: str) -> dict:
             continue
 
         domain = (
-            get_get_registrable_domain(query.query_name)
+            get_registrable_domain(query.query_name)
             or candidate.domain_suffix
         )
         groups[(query.source_ip, domain)].append(candidate)

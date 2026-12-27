@@ -177,6 +177,21 @@ def _print_conversations(title, conversations, limit, protocol=None) -> None:
         print(f"... {omitted} more not shown; use --max-rows NUMBER to display more (0 = all).")
 
 
+def _dns_domain_counts(queries) -> Counter:
+    """Count DNS questions by PSL registrable domain or local suffix."""
+
+    domain_counts = Counter()
+    for query in queries:
+        query_name = query.query_name
+        domain = registrable_domain(query_name)
+        if domain is None:
+            labels = query_name.rstrip(".").lower().split(".")
+            domain = ".".join(labels[-2:]) if len(labels) >= 2 else query_name
+        domain_counts[domain] += 1
+
+    return domain_counts
+
+
 def _print_dns_findings(findings, finding_number: int) -> int:
     """Print DNS tunnelling-like findings and return the next finding number."""
 
@@ -541,16 +556,10 @@ only the sections you selected.
             print("  Classification: Informational; not counted as a UDP scan.")
 
     if "dns" in sections:
-        domain_counts = Counter()
         dns_question_counts = Counter(
             query.query_name for query in capture.dns_queries
         )
-        for query_name, count in dns_question_counts.items():
-            domain = registrable_domain(query_name)
-            if domain is None:
-                labels = query_name.rstrip(".").lower().split(".")
-                domain = ".".join(labels[-2:]) if len(labels) >= 2 else query_name
-            domain_counts[domain] += count
+        domain_counts = _dns_domain_counts(capture.dns_queries)
 
         ordered_domains = sorted(
             domain_counts.items(),

@@ -5,6 +5,8 @@ import json
 
 import pytest
 
+from pcap_sherlock import __version__
+
 from pcap_sherlock.analyzer import (
     ConversationStats,
     TrafficStatistics,
@@ -46,7 +48,7 @@ def test_build_json_report_structure(sample_stats):
     report = build_json_report(sample_stats)
 
     assert report["tool"]["name"] == "PCAP-Sherlock"
-    assert report["tool"]["version"] == "0.1.1"
+    assert report["tool"]["version"] == __version__
     assert report["report_schema_version"] == "1.6"
     assert report["informational_activity"]["count"] == 0
     assert report["capture"]["filename"] == "sample.pcap"

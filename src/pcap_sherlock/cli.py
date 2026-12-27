@@ -6,7 +6,10 @@ from collections import Counter
 from pcap_sherlock import __version__
 from pcap_sherlock.analyzer import analyze_capture
 from pcap_sherlock.capture import CaptureReadError, load_capture
-from pcap_sherlock.detectors.dns_tunneling import detect_dns_tunneling
+from pcap_sherlock.detectors.dns_tunneling import (
+    detect_dns_tunneling,
+    registrable_domain,
+)
 from pcap_sherlock.detectors.port_scan import (
     detect_tcp_horizontal_port_scans,
     detect_tcp_port_scans,
@@ -332,6 +335,12 @@ only the sections you selected.
     )
 
     output_group = parser.add_argument_group("Output size")
+    display_group.add_argument(
+        "--dns-names",
+        action="store_true",
+        help="Also show individual DNS question names in the DNS view.",
+    )
+
     output_group.add_argument(
         "--max-rows",
         type=int,
@@ -368,6 +377,8 @@ only the sections you selected.
     if args.udp:
         sections.add("udp")
     if args.dns:
+        sections.add("dns")
+    if args.dns_names:
         sections.add("dns")
     if args.findings:
         sections.add("findings")
@@ -530,27 +541,49 @@ only the sections you selected.
             print("  Classification: Informational; not counted as a UDP scan.")
 
     if "dns" in sections:
+        domain_counts = Counter()
         dns_question_counts = Counter(
             query.query_name for query in capture.dns_queries
         )
-        ordered_dns_questions = sorted(
-            dns_question_counts.items(),
+        for query_name, count in dns_question_counts.items():
+            domain = registrable_domain(query_name)
+            if domain is None:
+                labels = query_name.rstrip(".").lower().split(".")
+                domain = ".".join(labels[-2:]) if len(labels) >= 2 else query_name
+            domain_counts[domain] += count
+
+        ordered_domains = sorted(
+            domain_counts.items(),
             key=lambda item: (-item[1], item[0]),
         )
         print("\n--- DNS ACTIVITY ---")
         print(f"DNS questions:  {len(capture.dns_queries)}")
         print(f"DNS responses:  {len(capture.dns_responses)}")
         print(f"Unique names:   {len(dns_question_counts)}")
-        if ordered_dns_questions:
+        if ordered_domains:
             _print_limited_rows(
-                "MOST FREQUENT DNS QUESTION NAMES",
-                "Query name",
-                ordered_dns_questions,
+                "MOST QUERIED DOMAINS",
+                "Domain",
+                ordered_domains,
                 args.max_rows,
-                label_width=72,
+                label_width=52,
             )
         else:
             print("No DNS questions found.")
+
+        if args.dns_names:
+            ordered_dns_questions = sorted(
+                dns_question_counts.items(),
+                key=lambda item: (-item[1], item[0]),
+            )
+            if ordered_dns_questions:
+                _print_limited_rows(
+                    "INDIVIDUAL DNS QUESTION NAMES",
+                    "Query name",
+                    ordered_dns_questions,
+                    args.max_rows,
+                    label_width=72,
+                )
 
     show_all_findings = "findings" in sections
     show_tcp_findings = show_all_findings or "tcp" in sections

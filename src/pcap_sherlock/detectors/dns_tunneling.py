@@ -251,7 +251,7 @@ def detect_dns_tunneling(
         # Changing subdomain depth must not split one activity cluster.
         # Fall back to the observed suffix when the PSL has no matching rule.
         domain_suffix = (
-            get_get_registrable_domain(query.query_name) or candidate.domain_suffix
+            get_registrable_domain(query.query_name) or candidate.domain_suffix
         )
         key = (query.source_ip, domain_suffix)
         groups.setdefault(key, []).append(candidate)

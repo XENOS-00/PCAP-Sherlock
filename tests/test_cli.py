@@ -2,10 +2,11 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from pcap_sherlock.cli import main
+from pcap_sherlock.cli import _dns_domain_counts, main
 
 
 SAMPLE_CAPTURE = (
@@ -66,6 +67,20 @@ def test_cli_combines_selected_sections(monkeypatch, capsys):
     assert "--- UDP CONVERSATIONS ---" not in output
     assert "--- SOURCE IP ADDRESSES ---" not in output
     assert "DNS questions:" in output
+
+
+def test_dns_domain_counts_group_registered_and_local_domains():
+    queries = [
+        SimpleNamespace(query_name="one.example.com"),
+        SimpleNamespace(query_name="two.example.com"),
+        SimpleNamespace(query_name="host1.windomain.local"),
+        SimpleNamespace(query_name="host2.windomain.local"),
+    ]
+
+    assert _dns_domain_counts(queries) == {
+        "example.com": 2,
+        "windomain.local": 2,
+    }
 
 
 def test_cli_dns_view_groups_queries_by_domain(monkeypatch, capsys):

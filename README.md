@@ -214,14 +214,48 @@ pcap-sherlock samples/smoke-test.pcap
 pcap-sherlock samples/smoke-test.pcapng
 ```
 
-The tool displays:
+By default, the terminal shows a concise capture overview, protocol counts, and security findings. Detailed sections are opt-in so large captures do not flood the terminal.
 
-- Total packet count.
-- Protocol statistics.
-- Source and destination IP addresses.
-- Source and destination ports.
-- Network conversations.
-- Security findings.
+Choose the information you want to see with a short option. You can combine options in one command:
+
+| Option | What it displays |
+|---|---|
+| `-s`, `--summary` | Capture filename and total packet count |
+| `-p`, `--protocols` | Packet counts for each protocol |
+| `--hosts` | Source and destination IP address counts |
+| `--ports` | Source and destination port counts |
+| `-c`, `--conversations` | Network conversations between hosts |
+| `-t`, `--tcp` | TCP conversations and TCP scan findings |
+| `-u`, `--udp` | UDP conversations, UDP activity, and UDP scan findings |
+| `-d`, `--dns` | DNS activity grouped by queried domain and DNS findings |
+| `--dns-names` | Also show individual DNS question names when inspecting DNS |
+| `-f`, `--findings` | All security findings |
+
+DNS names are grouped using the bundled Public Suffix List. For internal or unknown suffixes, such as `.local`, PCAP-Sherlock groups by the final two labels.
+| `-a`, `--all` | Every available analysis section |
+
+Examples:
+
+```bash
+# Show DNS activity grouped by domain
+pcap-sherlock capture.pcapng -d
+
+# Also list the individual DNS question names
+pcap-sherlock capture.pcapng -d --dns-names
+
+# Show TCP and DNS activity together
+pcap-sherlock capture.pcapng -t -d
+
+# Show source/destination IP and port statistics
+pcap-sherlock capture.pcapng --hosts --ports
+
+# Show every section and every table entry
+pcap-sherlock capture.pcapng -a --max-rows 0
+```
+
+If you do not choose a display option, PCAP-Sherlock shows a short overview, protocol counts, and security findings. When you choose one or more display options, it shows only those sections. Tables show up to 10 entries by default; use `--max-rows 25` to show more or `--max-rows 0` to show every entry.
+
+Display options affect the terminal only. All detectors still run, and a JSON report always contains the complete analysis.
 
 ### Generate a JSON Report
 

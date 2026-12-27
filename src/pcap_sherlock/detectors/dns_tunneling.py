@@ -71,7 +71,7 @@ def _shannon_entropy(value: str) -> float:
     )
 
 
-def _registrable_domain(query_name: str) -> str | None:
+def get_registrable_domain(query_name: str) -> str | None:
     """Return the PSL-based registrable domain, if the suffix is known."""
 
     hostname = query_name.rstrip(".").lower()
@@ -251,7 +251,7 @@ def detect_dns_tunneling(
         # Changing subdomain depth must not split one activity cluster.
         # Fall back to the observed suffix when the PSL has no matching rule.
         domain_suffix = (
-            _registrable_domain(query.query_name) or candidate.domain_suffix
+            get_registrable_domain(query.query_name) or candidate.domain_suffix
         )
         key = (query.source_ip, domain_suffix)
         groups.setdefault(key, []).append(candidate)

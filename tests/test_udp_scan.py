@@ -474,8 +474,7 @@ def test_cli_reports_traceroute_as_informational_activity(
             str(capture_path),
             "--json-report",
             str(report_path),
-            "--show",
-            "udp",
+            "-u",
         ],
     )
 

@@ -39,7 +39,7 @@ def test_cli_default_output_is_concise(monkeypatch, capsys):
 
 
 def test_cli_can_select_host_statistics(monkeypatch, capsys):
-    _run_cli(monkeypatch, SAMPLE_CAPTURE, "--show", "hosts")
+    _run_cli(monkeypatch, SAMPLE_CAPTURE, "-H")
 
     output = capsys.readouterr().out
 
@@ -55,10 +55,8 @@ def test_cli_combines_selected_sections(monkeypatch, capsys):
     _run_cli(
         monkeypatch,
         SAMPLE_CAPTURE,
-        "--show",
-        "tcp",
-        "--show",
-        "dns",
+        "-t",
+        "-d",
     )
 
     output = capsys.readouterr().out
@@ -71,7 +69,7 @@ def test_cli_combines_selected_sections(monkeypatch, capsys):
 
 
 def test_cli_all_sections_displays_full_analysis(monkeypatch, capsys):
-    _run_cli(monkeypatch, SAMPLE_CAPTURE, "--show", "all")
+    _run_cli(monkeypatch, SAMPLE_CAPTURE, "-a")
 
     output = capsys.readouterr().out
 
@@ -100,9 +98,11 @@ def test_cli_displays_help_without_input(monkeypatch, capsys):
     output = capsys.readouterr().out
 
     assert "usage:" in output
-    assert "PCAP and PCAPNG" in output
-    assert "--show" in output
-    assert "--limit" in output
+    assert "PCAP or PCAPNG" in output
+    assert "-d" in output
+    assert "-t" in output
+    assert "--max-rows" in output
+    assert "Examples:" in output
 
 
 @pytest.mark.parametrize("option", ["-o", "--json-report"])
@@ -116,8 +116,7 @@ def test_cli_writes_complete_json_report(monkeypatch, capsys, tmp_path, option):
         SAMPLE_CAPTURE,
         option,
         output_file,
-        "--show",
-        "tcp",
+        "-t",
     )
 
     output = capsys.readouterr().out
@@ -134,12 +133,12 @@ def test_cli_writes_complete_json_report(monkeypatch, capsys, tmp_path, option):
     assert "informational_activity" in report
 
 
-def test_cli_rejects_negative_limit(monkeypatch, capsys):
+def test_cli_rejects_negative_max_rows(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
-        _run_cli(monkeypatch, SAMPLE_CAPTURE, "--limit", "-1")
+        _run_cli(monkeypatch, SAMPLE_CAPTURE, "--max-rows", "-1")
 
     assert exc.value.code == 2
-    assert "--limit must be 0 or greater" in capsys.readouterr().err
+    assert "--max-rows must be 0 or greater" in capsys.readouterr().err
 
 
 def test_cli_does_not_overwrite_input_capture(

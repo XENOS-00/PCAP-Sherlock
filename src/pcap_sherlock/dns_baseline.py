@@ -15,7 +15,7 @@ from typing import Iterable
 from pcap_sherlock.capture import CaptureData, load_capture
 from pcap_sherlock.detectors.dns_tunneling import (
     _candidate_for_query,
-    registrable_domain,
+    get_registrable_domain,
     _shannon_entropy,
     detect_dns_tunneling,
 )
@@ -192,7 +192,7 @@ def analyze_dns_baseline(capture: CaptureData, name: str) -> dict:
             continue
 
         domain = (
-            registrable_domain(query.query_name)
+            get_get_registrable_domain(query.query_name)
             or candidate.domain_suffix
         )
         groups[(query.source_ip, domain)].append(candidate)

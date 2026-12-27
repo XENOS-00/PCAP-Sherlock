@@ -247,7 +247,10 @@ def main() -> None:
       Show the capture summary, protocol counts, and security findings.
 
   pcap-sherlock traffic.pcap -d
-      Show DNS activity and DNS-related findings.
+      Show DNS activity grouped by domain.
+
+  pcap-sherlock traffic.pcap -d --dns-names
+      Also list the individual DNS question names.
 
   pcap-sherlock traffic.pcap -t -u
       Show TCP and UDP activity.
@@ -333,7 +336,7 @@ only the sections you selected.
         "-d",
         "--dns",
         action="store_true",
-        help="Show DNS queries, frequently requested names, and DNS findings.",
+        help="Show DNS activity grouped by domain and DNS findings.",
     )
     display_group.add_argument(
         "-f",
@@ -352,7 +355,7 @@ only the sections you selected.
     display_group.add_argument(
         "--dns-names",
         action="store_true",
-        help="Show individual DNS question names in addition to domain counts.",
+        help="Also list individual DNS question names alongside domain counts.",
     )
 
     output_group = parser.add_argument_group("Output size")
